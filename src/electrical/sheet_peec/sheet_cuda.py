@@ -23,6 +23,8 @@ import scipy.sparse as sp
 from .sheet_operator import SheetInductanceOperator
 from .sheet_peec import (
     _conductor_of_layer,
+    branch_impedances,
+    face_coupling,
     SheetMesh,
     SheetSolution,
     Terminal,
@@ -285,7 +287,7 @@ def device_quasi_definite_near(
     indices = xp.empty(nnz, dtype=xp.int32)
     data = xp.empty(nnz, dtype=xp.complex128)
     z_diagonal = xp.zeros(branches, dtype=xp.complex128)
-    resistance_active = xp.asarray(np.asarray(resistance, dtype=np.float64)[active_branches])
+    resistance_active = xp.asarray(np.asarray(resistance)[active_branches])
     barrel = None
     if barrel_delta is not None:
         barrel = xp.zeros(count, dtype=xp.float64)
@@ -1443,7 +1445,7 @@ def solve_sheet_cases_cuda(
             raise ValueError("an initial solution is not of this mesh")
 
     incidence = mesh.incidence()
-    resistance = mesh.resistances()
+    resistance = branch_impedances(mesh, frequency_hz)  # complex where a layer is a face sheet
     cases = []
     for terminals in terminal_sets:
         injected = _source_vector(mesh, terminals)
@@ -1556,6 +1558,12 @@ def _solve_group_cuda(
     active_resistance = resistance[active_branches]
     reduced = csp.csr_matrix(reduced_cpu)
     resistance_device = cp.asarray(active_resistance)
+    # what a foil of face sheets couples between its branches (None without one)
+    coupling_cpu = face_coupling(mesh, frequency_hz)
+    coupling = None
+    if coupling_cpu is not None:
+        position = np.flatnonzero(active_branches)
+        coupling = csp.csr_matrix(coupling_cpu[position][:, position].tocsr().astype(np.complex128))
     # integer positions, not the boolean mask: a masked index makes CuPy count
     # the mask on the host, a device synchronisation in every product
     active_branches_device = cp.asarray(np.flatnonzero(active_branches))
@@ -1616,7 +1624,10 @@ def _solve_group_cuda(
     def impedance(currents: Any) -> Any:
         # the real and imaginary parts are one batch of two: one read of the operator
         parts = _flux(cp.stack([currents.real, currents.imag]))
-        return resistance_device * currents + 1j * omega * (parts[0] + 1j * parts[1])
+        local = resistance_device * currents
+        if coupling is not None:
+            local = local + coupling @ currents
+        return local + 1j * omega * (parts[0] + 1j * parts[1])
 
     def saddle(vector: Any) -> Any:
         currents = vector[:branches]
@@ -1635,6 +1646,8 @@ def _solve_group_cuda(
         parts = _flux(cp.concatenate([currents.real, currents.imag]))
         flux = parts[:count] + 1j * parts[count:]
         top = resistance_device[None, :] * currents + 1j * omega * flux - (reduced @ voltages.T).T
+        if coupling is not None:
+            top = top + (coupling @ currents.T).T
         return cp.concatenate([top, (reduced.T @ currents.T).T], axis=1)
 
     # Excitations of one reduction share the factors; with cuDSS they are also
@@ -1654,7 +1667,7 @@ def _solve_group_cuda(
 
         if near_factorization == "cudss_quasi_definite":
             prepared = None
-            if projection is None and hasattr(getattr(operator, "_base", operator), "_tables"):
+            if projection is None and coupling is None and hasattr(getattr(operator, "_base", operator), "_tables"):
                 # the near matrix formed on the device, unless it would not fit there
                 # (a stranded mesh's is the host's: the exact partial inductances of
                 # every pair with a strand in it are not read off the tables)
