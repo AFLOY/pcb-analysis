@@ -4,6 +4,42 @@ Release notes for [pcb-analysis](https://pypi.org/project/pcb-analysis/).
 Each version is published from the `vX.Y.Z` tag by the `Release` workflow.
 Versions before 0.7.0 were not tagged; see the Git history.
 
+## 0.14.2
+
+High-frequency sheet PEEC foils now default to a two-face-sheet thickness model
+(`thickness_model="auto"`), keeping the mesh at two sheets per foil regardless
+of frequency instead of growing graded thickness filaments with the skin depth.
+The previous graded multi-filament splitting remains available via
+`thickness_model="filaments"`.
+
+- **Two-face-sheet model (`skin_filaments.face_sheets`, `face_edges`):**
+  replaces each foil with two thin sheets on its top and bottom faces coupled
+  by the interior copper slab's differential surface admittance
+  (`SheetLayer.face_ratios`, `face_coupling`), and adds edge wall strands
+  (`FACE_WALL_PIECES`) with a 2D-FEM Schur-complement cross-section admittance
+  block (`electrical.sheet_peec.face_edges.edge_admittance`) on open edges
+  when `edge_strands` is enabled.  Supported on both CPU and CUDA
+  (`sheet_cuda.py`) including lockstep solves and port-impedance sweeps.
+- **Default `thickness_model="auto"`:** in `current_field_contract` and
+  `port_impedance_contract`, AC uniform-grid solves with `edge_strands`
+  enabled and foil thickness `<= 0.5 mm` (`FACE_AUTO_MAX_THICKNESS_M`) use two
+  face sheets whenever skin splitting would otherwise exceed one filament
+  (evaluated at the top frequency of a port sweep so all frequencies share one
+  mesh).  Low-frequency single-filament foils, thick inlays (`> 0.5 mm`),
+  pFFT graded grids, `edge_strands=False` and `maximum_filaments=1` stay on
+  `graded_filaments`.  `result.metrics` now records the resolved
+  `thickness_model` and `face_sheet_layers`.
+- **Weighted residual for complex branch impedances:** `_residual_weights` now
+  handles complex `branch_impedances` from face sheets while preserving exact
+  bits for real-resistance meshes.
+- **Measured speed-ups (`docs/SHEET_TWO_FACE_SHEETS_RESULTS.json`, tol `1e-9`):**
+  on a 71 um 2-layer strip pair, `auto` matches `filaments` within 0.6 % in R
+  and 0.4 % in L while accelerating 30 MHz / 150 MHz by 19.2× / 29.4× on local
+  CPU (9700X) and 8.9× / 14.0× on Flow2 GB200 CUDA (cuDSS, VRAM reduced 3.6×
+  to 4.9×, agreeing with CPU `auto` to `8e-13..4e-12` V).  A 4-frequency
+  1–100 MHz port sweep reuses one mesh across all frequencies (13.1× faster on
+  CPU, 21.5× faster on GB200 CUDA, max Z rel diff vs CPU `1.5e-12..7.0e-12`).
+
 ## 0.14.1
 
 The sheet solve's tolerance bounds the currents' relative error, on the CPU
