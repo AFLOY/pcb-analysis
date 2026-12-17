@@ -180,12 +180,83 @@ def test_port_impedance_contract_reuses_face_sheet_mesh_across_frequencies() -> 
     }
     result = solve_port_impedance_problem(
         problem,
-        {"thickness_model": "faces", "relative_tolerance": 1e-9},
+        {"relative_tolerance": 1e-9},
     )
     assert result.metrics["meshes_built"] == 1
+    assert [r["mesh_reused"] for r in result.metrics["frequencies"]] == [False, True]
     assert len(result.impedances) == 2
     assert all(all(item.converged) for item in result.impedances)
     z_low = result.impedances[0].z_ohm[0, 0]
     z_high = result.impedances[1].z_ohm[0, 0]
     assert z_high.real > 2.0 * z_low.real
+
+
+def test_auto_thickness_model_selects_faces_for_hf_foils_and_filaments_otherwise() -> None:
+    # Low-frequency foil: single filament stays 1 layer (no unnecessary 2-sheet overhead)
+    _, m_lf = _strip(1e4, {})
+    assert m_lf["thickness_model"] == "filaments"
+    assert m_lf["filament_counts"] == {"F.Cu": 1}
+
+    # High-frequency foil on uniform grid with edge strands: auto picks 2 face sheets
+    _, m_hf = _strip(3e7, {})
+    assert m_hf["thickness_model"] == "faces"
+    assert m_hf["face_sheet_layers"] == ["F.Cu"]
+    assert m_hf["filament_counts"] == {"F.Cu": 2}
+
+    # Explicit filaments option restores graded multi-filament splitting
+    _, m_fil = _strip(3e7, {"thickness_model": "filaments"})
+    assert m_fil["thickness_model"] == "filaments"
+    assert m_fil["filament_counts"]["F.Cu"] > 2
+
+    # Without edge strands or on pFFT, auto falls back to filaments
+    _, m_nostrand = _strip(3e7, {"edge_strands": False})
+    assert m_nostrand["thickness_model"] == "filaments"
+    assert m_nostrand["filament_counts"]["F.Cu"] > 2
+
+    _, m_pfft = _strip(3e7, {"operator": "pfft"})
+    assert m_pfft["thickness_model"] == "filaments"
+    assert m_pfft["filament_counts"]["F.Cu"] > 2
+
+    # Thick copper inlay (> 0.5 mm) keeps graded filaments under auto
+    cols, rows, pitch = 16, 4, 0.25
+    cells = [{"x": x, "y": y} for x in range(cols) for y in range(rows)]
+    inlay = {
+        "schema": CURRENT_FIELD_PROBLEM_SCHEMA,
+        "name": "inlay",
+        "role": "LOOP",
+        "state": "steady",
+        "weight": 1.0,
+        "frequency_hz": 3e5,
+        "grid": {"min_x_mm": 0.0, "min_y_mm": 0.0, "columns": cols, "rows": rows, "pitch_mm": pitch},
+        "layers": [
+            {
+                "name": "INLAY",
+                "order": 0,
+                "center_z_mm": 0.0,
+                "thickness_mm": 3.5,
+                "resistivity_ohm_m": RHO,
+                "thickness_source": "board_stackup",
+            }
+        ],
+        "copper_by_layer": {"INLAY": cells},
+        "vertical_connections": [],
+        "terminals": [
+            {
+                "name": "src",
+                "pad": "A.1",
+                "current_a": {"real": 1.0, "imag": 0.0},
+                "cells": [{"layer": "INLAY", "x": 0, "y": y} for y in range(rows)],
+            },
+            {
+                "name": "snk",
+                "pad": "B.1",
+                "current_a": {"real": -1.0, "imag": 0.0},
+                "cells": [{"layer": "INLAY", "x": cols - 1, "y": y} for y in range(rows)],
+            },
+        ],
+    }
+    inlay_res = solve_current_field_problem(inlay, {"relative_tolerance": 1e-8})
+    assert inlay_res.metrics["thickness_model"] == "filaments"
+    assert inlay_res.metrics["filament_counts"]["INLAY"] > 2
+
 

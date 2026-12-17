@@ -220,7 +220,9 @@ def test_oblong_cells_are_solved_as_oblong() -> None:
 
 
 def test_frequencies_that_cut_the_copper_differently_get_their_own_mesh() -> None:
-    result = solve_port_impedance_problem(_problem(frequencies=(1e6, 3e7)), {"maximum_filaments": 8})
+    result = solve_port_impedance_problem(
+        _problem(frequencies=(1e6, 3e7)), {"maximum_filaments": 8, "thickness_model": "filaments"}
+    )
     records = result.metrics["frequencies"]
     assert [r["mesh_reused"] for r in records] == [False, False]
     assert records[1]["sheet_layers"] > records[0]["sheet_layers"]

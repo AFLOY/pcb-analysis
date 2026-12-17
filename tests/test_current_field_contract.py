@@ -376,7 +376,7 @@ def test_a_barrel_section_scales_the_via_resistance_at_the_solve_frequency() -> 
 
 def test_the_near_preconditioner_keeps_a_cut_layer_s_filaments_together() -> None:
     """A layer cut into skin filaments converges about as fast as one left whole."""
-    settings = {"relative_tolerance": 1e-9, "preconditioner": "near"}
+    settings = {"relative_tolerance": 1e-9, "preconditioner": "near", "thickness_model": "filaments"}
     whole = solve_current_field_problem(_problem(frequency_hz=3e7), {**settings, "maximum_filaments": 1})
     cut = solve_current_field_problem(_problem(frequency_hz=3e7), {**settings, "maximum_filaments": 64})
     assert cut.metrics["converged"] and max(cut.metrics["filament_counts"].values()) > 5

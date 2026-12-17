@@ -78,7 +78,9 @@ def test_the_projection_keeps_a_strand_s_first_and_second_moments() -> None:
 
 def _stranded(frequency_hz: float = 3e7):
     problem = cfc.CurrentFieldProblem.from_mapping(_strip_pair(1.2, 4.0, 0.2, frequency_hz))
-    mesh, operator, _ = cfc._sheet_geometry(problem, {"maximum_filaments": 64, "edge_strands": True})
+    mesh, operator, _ = cfc._sheet_geometry(
+        problem, {"maximum_filaments": 64, "edge_strands": True, "thickness_model": "filaments"}
+    )
     return mesh, operator
 
 
@@ -294,7 +296,9 @@ def test_the_regularization_of_a_stranded_near_matrix_is_set_against_its_branche
 
     def near_of(strands: bool):
         problem = cfc.CurrentFieldProblem.from_mapping(_problem(frequency_hz=3e7))
-        mesh, operator, geometry = cfc._sheet_geometry(problem, {"edge_strands": strands})
+        mesh, operator, geometry = cfc._sheet_geometry(
+            problem, {"edge_strands": strands, "thickness_model": "filaments"}
+        )
         operator = sheet._with_barrels(mesh, operator)
         terminals = cfc._sheet_terminals(problem, geometry)
         reduction = sheet._reduce(mesh, mesh.incidence(), sheet._source_vector(mesh, terminals), None)
