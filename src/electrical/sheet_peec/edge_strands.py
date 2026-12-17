@@ -45,6 +45,11 @@ from .sheet_inductance import closed_form_mutual_inductance_arrays
 from .sheet_peec import SheetMesh, _conductor_of_layer
 
 EDGE_STRAND_GROWTH = 2.0
+# A face sheet's half of its foil's wall, cut from the face inwards, as fractions of that half:
+# the field turns the corner within a skin depth of it, so the piece at the corner is the small one
+# (the cross-section alone: one piece a half wall leaves R 4 % low at 150 MHz on 71 um, two equal
+# pieces a wall no better, four equal ones 1.7 %).
+FACE_WALL_PIECES = (0.15, 0.35, 0.5)
 EDGE_STRAND_RADIUS_CELLS = 2
 
 
@@ -122,6 +127,22 @@ class EdgeStrands:
     cell: np.ndarray       # (S, 3): layer, row, col of the branch's grid position
     node: np.ndarray       # (S, 3)
     weight: np.ndarray     # (S, 3)
+    # A wall strand (``kind`` -k on the branch's minus side, +k on its plus side, k = 1 the piece
+    # at the face; 0 a strand of the sheet) stands on the edge of a foil solved as face sheets:
+    # ``thickness_m`` tall instead of its layer's thickness (0: the layer's) and ``z_shift_m`` off
+    # its layer's height.
+    kind: np.ndarray | None = None
+    thickness_m: np.ndarray | None = None
+    z_shift_m: np.ndarray | None = None
+
+    def __post_init__(self) -> None:
+        count = self.branch.size
+        if self.kind is None:
+            object.__setattr__(self, "kind", np.zeros(count, dtype=np.int64))
+        if self.thickness_m is None:
+            object.__setattr__(self, "thickness_m", np.zeros(count))
+        if self.z_shift_m is None:
+            object.__setattr__(self, "z_shift_m", np.zeros(count))
 
     @property
     def extra_count(self) -> int:
@@ -205,6 +226,19 @@ def plan_edge_strands(
     width: list[float] = []
     axis_of: list[int] = []
     cell: list[tuple[int, int, int]] = []
+    kind: list[int] = []
+    tall: list[float] = []
+    z_shift: list[float] = []
+    # The face sheets of a foil (two consecutive layers of one conductor, see skin_filaments.face_sheets):
+    # which side of its layer the rest of the foil is on.
+    stack = mesh.stackup.layers
+    inward: dict[int, float] = {}
+    for index in range(len(stack) - 1):
+        a, b = stack[index], stack[index + 1]
+        if (a.face_depth_m is not None and b.face_depth_m is not None and index not in inward
+                and _conductor_of_layer(a.name) == _conductor_of_layer(b.name)):
+            inward[index] = 1.0 if b.z_m > a.z_m else -1.0
+            inward[index + 1] = -inward[index]
     next_index = mesh.branch_count
     position = 0
     for axis, group in ((0, mesh.branch_x), (1, mesh.branch_y)):
@@ -236,6 +270,30 @@ def plan_edge_strands(
                     width.append(size)
                     axis_of.append(axis)
                     cell.append((layer, row, col))
+                    kind.append(0)
+                    tall.append(0.0)
+                    z_shift.append(0.0)
+                if layer in inward and first_width_m is not None:
+                    # the edge of a foil of face sheets: half its wall on each face's branch, a thin
+                    # bar as wide as the sheet is thick, from the face to the foil's middle
+                    sheet = stack[layer].thickness_m
+                    depth = float(stack[layer].face_depth_m)  # type: ignore[arg-type]
+                    for side, is_open, edge in ((-1, open_minus, low), (1, open_plus, high)):
+                        if not is_open:
+                            continue
+                        below = 0.0
+                        for piece, fraction in enumerate(FACE_WALL_PIECES):
+                            branch.append(position)
+                            strand_index.append(next_index)
+                            next_index += 1
+                            offset.append(edge * pitch - side * sheet / 2.0)
+                            width.append(sheet)
+                            axis_of.append(axis)
+                            cell.append((layer, row, col))
+                            kind.append(side * (piece + 1))
+                            tall.append(fraction * depth)
+                            z_shift.append(inward[layer] * ((below + fraction / 2.0) * depth - sheet / 2.0))
+                            below += fraction
             position += 1
     axis_array = np.asarray(axis_of, dtype=np.int64)
     cell_array = np.asarray(cell, dtype=np.int64).reshape(-1, 3)
@@ -256,6 +314,9 @@ def plan_edge_strands(
         cell=cell_array,
         node=node,
         weight=weight,
+        kind=np.asarray(kind, dtype=np.int64),
+        thickness_m=np.asarray(tall, dtype=np.float64),
+        z_shift_m=np.asarray(z_shift, dtype=np.float64),
     )
 
 
@@ -417,6 +478,8 @@ def strand_correction(
         index = np.full((count, width), -1, dtype=np.int64)
         offset = np.zeros((count, width))
         size = np.zeros((count, width))
+        tall = np.repeat(thickness[cells[:, 0]][:, None], width, axis=1)
+        lift = np.zeros((count, width))
         node = np.zeros((count, width, 3), dtype=np.int64)
         weight = np.zeros((count, width, 3))
         index[:, 0] = position + np.arange(count)
@@ -431,6 +494,9 @@ def strand_correction(
             index[rows_, slot] = strands.strand_index[picked]
             offset[rows_, slot] = strands.offset_m[picked]
             size[rows_, slot] = strands.width_m[picked]
+            own = strands.thickness_m[picked] > 0.0
+            tall[rows_[own], slot[own]] = strands.thickness_m[picked][own]
+            lift[rows_, slot] = strands.z_shift_m[picked]
             node[rows_, slot] = strands.node[picked]
             weight[rows_, slot] = strands.weight[picked]
         lookup = np.full((layers, rows, cols), -1, dtype=np.int64)
@@ -461,9 +527,10 @@ def strand_correction(
                         across = d_across * pitch + offset[t_rows, l] - offset[s_rows, k]
                         n = a.size
                         exact = closed_form_mutual_inductance_arrays(
-                            (np.full(n, pitch), size[s_rows, k], np.full(n, thickness[int(layer_a)])),
-                            (np.full(n, pitch), size[t_rows, l], np.full(n, thickness[layer_b])),
-                            (np.full(n, d_along * pitch), across, np.full(n, z[layer_b] - z[int(layer_a)])),
+                            (np.full(n, pitch), size[s_rows, k], tall[s_rows, k]),
+                            (np.full(n, pitch), size[t_rows, l], tall[t_rows, l]),
+                            (np.full(n, d_along * pitch), across,
+                             z[layer_b] + lift[t_rows, l] - z[int(layer_a)] - lift[s_rows, k]),
                         )
                         # The grid's value of the two projected strands.
                         node_s, node_t = node[s_rows, k], node[t_rows, l]
@@ -564,8 +631,9 @@ def compact_strand_correction(
         lookup = np.full((layers, rows, cols), -1, dtype=np.int32)
         lookup[cells[:, 0], cells[:, 1], cells[:, 2]] = np.arange(count, dtype=np.int32)
         # Layouts: type 0 an uncut branch, one strand at the centre.
-        layouts: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = [
-            (np.zeros(1), np.full(1, pitch), np.zeros((1, 3), dtype=np.int64), np.array([[1.0, 0.0, 0.0]]))
+        layouts: list[tuple[np.ndarray, ...]] = [
+            (np.zeros(1), np.full(1, pitch), np.zeros((1, 3), dtype=np.int64), np.array([[1.0, 0.0, 0.0]]),
+             np.zeros(1), np.zeros(1))
         ]
         layout_of: dict[bytes, int] = {}
         branch_type = np.zeros(count, dtype=np.int32)
@@ -579,11 +647,13 @@ def compact_strand_correction(
                 key = np.concatenate([
                     np.round(strands.offset_m[members] / pitch, 12), np.round(strands.width_m[members] / pitch, 12),
                     strands.node[members].reshape(-1).astype(np.float64),
+                    np.round(strands.thickness_m[members] / pitch, 12), np.round(strands.z_shift_m[members] / pitch, 12),
                 ]).tobytes()
                 if key not in layout_of:
                     layout_of[key] = len(layouts)
                     layouts.append((strands.offset_m[members], strands.width_m[members],
-                                    strands.node[members], strands.weight[members]))
+                                    strands.node[members], strands.weight[members],
+                                    strands.thickness_m[members], strands.z_shift_m[members]))
                 branch_type[local] = layout_of[key]
                 strand_lists[local] = strands.strand_index[members]
         types = len(layouts)
@@ -624,15 +694,16 @@ def compact_strand_correction(
             for key in chosen:
                 k, _, _, ts, tt = key
                 d_along, d_across = slots[k]
-                off_s, wid_s, node_s, wt_s = layouts[ts]
-                off_t, wid_t, node_t, wt_t = layouts[tt]
+                off_s, wid_s, node_s, wt_s, tall_s, lift_s = layouts[ts]
+                off_t, wid_t, node_t, wt_t, tall_t, lift_t = layouts[tt]
                 a, b = np.meshgrid(np.arange(off_s.size), np.arange(off_t.size), indexing="ij")
                 a, b = a.ravel(), b.ravel()
                 n = a.size
                 exact = closed_form_mutual_inductance_arrays(
-                    (np.full(n, pitch), wid_s[a], np.full(n, thickness[la])),
-                    (np.full(n, pitch), wid_t[b], np.full(n, thickness[lb])),
-                    (np.full(n, d_along * pitch), d_across * pitch + off_t[b] - off_s[a], np.full(n, z[lb] - z[la])),
+                    (np.full(n, pitch), wid_s[a], np.where(tall_s[a] > 0.0, tall_s[a], thickness[la])),
+                    (np.full(n, pitch), wid_t[b], np.where(tall_t[b] > 0.0, tall_t[b], thickness[lb])),
+                    (np.full(n, d_along * pitch), d_across * pitch + off_t[b] - off_s[a],
+                     z[lb] + lift_t[b] - z[la] - lift_s[a]),
                 )
                 shift = d_across + node_t[b][:, None, :] - node_s[a][:, :, None]
                 if axis == 0:

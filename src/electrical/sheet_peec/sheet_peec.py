@@ -1493,11 +1493,9 @@ def branch_impedances(mesh: SheetMesh, frequency_hz: float) -> np.ndarray:
     """Each branch's own impedance without its inductance: its resistance, real, unless a layer
     is a face sheet, whose branches then carry the foil behind it (complex) at ``frequency_hz``;
     :func:`face_coupling` is the rest of what the foil does."""
-    resistance = mesh.resistances()
     if frequency_hz <= 0.0 or not _has_faces(mesh):
-        return resistance
-    ratio = np.asarray([layer.face_ratios(frequency_hz)[0] for layer in mesh.stackup.layers] + [1.0 + 0.0j])
-    return resistance * ratio[_branch_layers(mesh)]
+        return mesh.resistances()
+    return _face_local(mesh, frequency_hz)[0]
 
 
 def face_partners(mesh: SheetMesh) -> np.ndarray:
@@ -1541,16 +1539,88 @@ def face_partners(mesh: SheetMesh) -> np.ndarray:
 
 
 def face_coupling(mesh: SheetMesh, frequency_hz: float) -> sp.csr_matrix | None:
-    """The coupling of every face-sheet branch to the one across the foil (complex symmetric), or None."""
+    """What the foil couples between its face-sheet branches (complex symmetric, no diagonal), or None:
+    every branch to the one across the foil, and the strands of an edge among themselves."""
     if frequency_hz <= 0.0 or not _has_faces(mesh):
         return None
-    partner = face_partners(mesh)
-    rows = np.flatnonzero(partner >= 0)
+    return _face_local(mesh, frequency_hz)[1]
+
+
+def _face_local(mesh: SheetMesh, frequency_hz: float) -> tuple[np.ndarray, sp.csr_matrix]:
+    """``(own, coupling)`` of the face-sheet branches at ``frequency_hz``.
+
+    A cell's two branches are the slab between them (:meth:`SheetLayer.face_ratios`).
+    The strands of an edge branch -- the two faces' and their halves of the
+    wall -- are the edge's cross-section (:mod:`.face_edges`), one block an
+    edge branch, computed once a strand layout."""
+    cache = mesh.__dict__.setdefault("_face_local", {})
+    if frequency_hz in cache:
+        return cache[frequency_hz]
+    layers = mesh.stackup.layers
     resistance = mesh.resistances()
-    ratio = np.asarray([layer.face_ratios(frequency_hz)[1] for layer in mesh.stackup.layers] + [0.0j])
-    values = resistance[rows] * ratio[_branch_layers(mesh)[rows]]
+    branch_layer = _branch_layers(mesh)
+    ratios = [layer.face_ratios(frequency_hz) for layer in layers] + [(1.0 + 0.0j, 0.0j)]
+    own = resistance * np.asarray([r[0] for r in ratios])[branch_layer]
+    partner = face_partners(mesh)
+    paired = partner >= 0
+    across = np.where(paired, resistance * np.asarray([r[1] for r in ratios])[branch_layer], 0.0)
+    rows = [np.empty(0, dtype=np.int64)]
+    cols = [np.empty(0, dtype=np.int64)]
+    values = [np.empty(0, dtype=np.complex128)]
+    strands = getattr(mesh, "strands", None)
+    if strands is not None and np.any(strands.kind != 0):
+        from .face_edges import edge_admittance
+
+        pitch = float(mesh.pitch_m)  # type: ignore[arg-type]
+        order = np.argsort(strands.branch, kind="stable")
+        bounds = np.flatnonzero(np.diff(strands.branch[order])) + 1
+        members_of = {int(strands.branch[group[0]]): group for group in np.split(order, bounds)}
+        blocks: dict[tuple, np.ndarray] = {}
+        for branch, members in members_of.items():
+            other = int(partner[branch])
+            layer = int(strands.cell[members[0], 0])
+            if other < 0 or not np.any(strands.kind[members] != 0):
+                continue
+            if layers[layer].z_m < layers[int(strands.cell[members_of[other][0], 0])].z_m:
+                continue                                   # the pair is taken from its upper face
+            theirs = members_of[other]
+            face = members[strands.kind[members] == 0]
+            face_other = theirs[strands.kind[theirs] == 0]
+            low = strands.offset_m[face] - strands.width_m[face] / 2.0
+            high = strands.offset_m[face] + strands.width_m[face] / 2.0
+            from .edge_strands import FACE_WALL_PIECES
+
+            sides = [side for side in (-1, 1) if np.any(strands.kind[members] == side)]
+            thickness = 2.0 * float(layers[layer].face_depth_m)  # type: ignore[arg-type]
+            key = (tuple(np.round(low / pitch, 9)), tuple(np.round(high / pitch, 9)), tuple(sides), thickness,
+                   layers[layer].resistivity_ohm_m)
+            if key not in blocks:
+                admittance = edge_admittance(
+                    list(zip(low.tolist(), high.tolist())), -1 in sides, 1 in sides, thickness,
+                    layers[layer].resistivity_ohm_m, frequency_hz, FACE_WALL_PIECES,
+                )
+                blocks[key] = np.linalg.inv(admittance) * pitch
+            block = blocks[key]
+            ids = list(strands.strand_index[face]) + list(strands.strand_index[face_other])
+            for side in sides:
+                for piece in range(1, len(FACE_WALL_PIECES) + 1):
+                    ids.append(int(strands.strand_index[members[strands.kind[members] == side * piece][0]]))
+                    ids.append(int(strands.strand_index[theirs[strands.kind[theirs] == side * piece][0]]))
+            ids = np.asarray(ids, dtype=np.int64)
+            own[ids] = np.diagonal(block)
+            across[ids] = 0.0
+            i, j = np.nonzero(~np.eye(len(ids), dtype=bool))
+            rows.append(ids[i])
+            cols.append(ids[j])
+            values.append(block[i, j])
+    slab = np.flatnonzero(paired & (across != 0.0))
+    rows.append(slab)
+    cols.append(partner[slab])
+    values.append(across[slab].astype(np.complex128))
     count = mesh.branch_count
-    return sp.csr_matrix((values, (rows, partner[rows])), shape=(count, count))
+    coupling = sp.csr_matrix((np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))), shape=(count, count))
+    cache[frequency_hz] = (own, coupling)
+    return cache[frequency_hz]
 
 
 def _branch_layers(mesh: SheetMesh) -> np.ndarray:
