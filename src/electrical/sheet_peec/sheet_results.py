@@ -171,8 +171,14 @@ def sheet_fields(
     )
     vertical = vertical_currents(mesh, solution)
 
-    resistance = mesh.resistances()
-    loss = float(np.sum(resistance * np.abs(solution.branch_current) ** 2))
+    from .sheet_peec import branch_impedances, face_coupling
+
+    current = solution.branch_current
+    resistance = branch_impedances(mesh, solution.frequency_hz).real
+    loss = float(np.sum(resistance * np.abs(current) ** 2))
+    coupling = face_coupling(mesh, solution.frequency_hz)
+    if coupling is not None:
+        loss += float(np.real(np.vdot(current, coupling @ current)))
 
     incidence = mesh.incidence()
     node_balance = incidence.T @ solution.branch_current

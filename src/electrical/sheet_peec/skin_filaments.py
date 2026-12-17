@@ -73,6 +73,8 @@ class FilamentStack:
     centers_m: tuple[float, ...]
     surface_thickness_m: float
     skin_depth_m: float
+    face_depth_m: float | None = None
+    """Set by :func:`face_sheets`: every filament is a face sheet this deep."""
 
     def __len__(self) -> int:
         return len(self.thicknesses_m)
@@ -93,11 +95,55 @@ class FilamentStack:
                 z_m=center,
                 thickness_m=thickness,
                 resistivity_ohm_m=resistivity_ohm_m,
+                face_depth_m=self.face_depth_m,
             )
             for index, (center, thickness) in enumerate(
                 zip(self.centers_m, self.thicknesses_m)
             )
         )
+
+
+# The bar the inductance sees at a face, as a fraction of the foil: thin enough to sit
+# at the face, not so thin that the closed forms of its couplings lose their digits.
+FACE_SHEET_FRACTION = 0.1
+
+
+def face_sheets(
+    thickness_m: float,
+    z_center_m: float,
+    frequency_hz: float = 0.0,
+    *,
+    resistivity_ohm_m: float = COPPER_RESISTIVITY_OHM_M,
+    fraction: float = FACE_SHEET_FRACTION,
+) -> FilamentStack:
+    """A foil as two thin sheets on its faces, the same at every frequency.
+
+    The filaments of :func:`graded_filaments` follow the skin depth, so the
+    mesh changes with the frequency and grows with it.  Here the foil is two
+    sheets, one just inside each face, and what the copper between them does
+    is in each sheet's impedance: a slab half the foil deep seen from its face
+    (:meth:`SheetLayer.impedance_ratio`), ``1 / (sigma t / 2)`` at direct
+    current -- the two in parallel are the foil -- and the surface impedance
+    once the skin depth is small.  Against a 2D FEM of a strip pair (71 um
+    copper, measured on ``exp/two-face-sheets``) the resistance is within 3 %
+    (4.8 mm wide) and 6 % (1.2 mm) up to 30 MHz and the inductance within
+    1.3 %; with edge walls (:mod:`.face_edges`) it stays within 2.4 % up to
+    150 MHz.
+    """
+    thickness = float(thickness_m)
+    if thickness <= 0.0:
+        raise ValueError("thickness must be positive")
+    if not 0.0 < fraction <= 0.5:
+        raise ValueError("fraction must be in (0, 0.5]")
+    sheet = fraction * thickness
+    top = float(z_center_m) + thickness / 2.0
+    return FilamentStack(
+        thicknesses_m=(sheet, sheet),
+        centers_m=(top - sheet / 2.0, top - thickness + sheet / 2.0),
+        surface_thickness_m=sheet,
+        skin_depth_m=skin_depth_m(frequency_hz, resistivity_ohm_m),
+        face_depth_m=thickness / 2.0,
+    )
 
 
 def graded_filaments(

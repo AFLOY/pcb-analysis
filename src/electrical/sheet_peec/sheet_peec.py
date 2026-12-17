@@ -892,7 +892,7 @@ def solve_sheet_cases(
         raise ValueError("initial needs one entry (or None) per excitation")
 
     incidence = mesh.incidence()
-    resistance = mesh.resistances()
+    resistance = branch_impedances(mesh, frequency_hz)
     cases = []
     for terminals in terminal_sets:
         injected = _source_vector(mesh, terminals)
@@ -1049,6 +1049,10 @@ def _solve_ac(
     )
     active_resistance = resistance[active_branches]
     omega = 2.0 * math.pi * frequency_hz
+    coupling = face_coupling(mesh, frequency_hz)
+    if coupling is not None:
+        active_position = np.flatnonzero(active_branches)
+        coupling = coupling[active_position][:, active_position].tocsr()
     # The vertical branches' own inductance is an operator, not a per-branch
     # scalar.  They are parallel to one another so they couple, and their mutual
     # terms cancel much of the loop inductance their self terms claim: adding the
@@ -1091,7 +1095,10 @@ def _solve_ac(
         flux = _flux(currents.real).astype(np.complex128)
         if np.iscomplexobj(currents):
             flux = flux + 1j * _flux(currents.imag)
-        return active_resistance * currents + 1j * omega * flux
+        local = active_resistance * currents
+        if coupling is not None:
+            local = local + coupling @ currents
+        return local + 1j * omega * flux
 
     def impedance_block(currents: np.ndarray) -> np.ndarray:
         """:func:`impedance` of every column, the real and imaginary parts of all in one operator call."""
@@ -1120,7 +1127,10 @@ def _solve_ac(
             fluxes.append(flux[active_branches])
         count = currents.shape[1]
         flux = np.stack(fluxes[:count], axis=1).astype(np.complex128) + 1j * np.stack(fluxes[count:], axis=1)
-        return active_resistance[:, None] * currents + 1j * omega * flux
+        local = active_resistance[:, None] * currents
+        if coupling is not None:
+            local = local + coupling @ currents
+        return local + 1j * omega * flux
 
     # The whole system is solved at once rather than by eliminating the branch
     # currents first.  Eliminating them needs Z^{-1}, and with Z dense that is
@@ -1475,6 +1485,74 @@ def _lockstep_cycles(
     return x, info, iterations
 
 
+def _has_faces(mesh: SheetMesh) -> bool:
+    return any(layer.face_depth_m is not None for layer in mesh.stackup.layers)
+
+
+def branch_impedances(mesh: SheetMesh, frequency_hz: float) -> np.ndarray:
+    """Each branch's own impedance without its inductance: its resistance, real, unless a layer
+    is a face sheet, whose branches then carry the foil behind it (complex) at ``frequency_hz``;
+    :func:`face_coupling` is the rest of what the foil does."""
+    resistance = mesh.resistances()
+    if frequency_hz <= 0.0 or not _has_faces(mesh):
+        return resistance
+    ratio = np.asarray([layer.face_ratios(frequency_hz)[0] for layer in mesh.stackup.layers] + [1.0 + 0.0j])
+    return resistance * ratio[_branch_layers(mesh)]
+
+
+def face_partners(mesh: SheetMesh) -> np.ndarray:
+    """For every branch the branch across the foil from it, -1 where it has none.
+
+    The two face sheets of a foil are consecutive stackup layers with the
+    same copper, so a branch's partner is the branch at its place on the
+    other; a strand's is the strand of the same rank on the partner branch."""
+    cached = mesh.__dict__.get("_face_partners")
+    if cached is not None:
+        return cached
+    layers = mesh.stackup.layers
+    other = {}
+    for index in range(len(layers) - 1):
+        a, b = layers[index], layers[index + 1]
+        if (a.face_depth_m is not None and b.face_depth_m is not None and index not in other
+                and _conductor_of_layer(a.name) == _conductor_of_layer(b.name)):
+            other[index], other[index + 1] = index + 1, index
+    planar = list(mesh.branch_x) + list(mesh.branch_y)
+    split = len(mesh.branch_x)
+    place = {(position < split, key): position for position, key in enumerate(planar)}
+    strands = getattr(mesh, "strands", None)
+    count = mesh.branch_count
+    partner = np.full(count, -1, dtype=np.int64)
+    for position, (layer, row, col) in enumerate(planar):
+        if layer in other:
+            partner[position] = place.get((position < split, (other[layer], row, col)), -1)
+    if strands is not None:
+        ranks: dict[int, list[int]] = {}
+        for branch, index in zip(strands.branch.tolist(), strands.strand_index.tolist()):
+            ranks.setdefault(branch, []).append(index)
+        for branch, indices in ranks.items():
+            across = int(partner[branch])
+            theirs = ranks.get(across) if across >= 0 else None
+            if across >= 0 and (theirs is None or len(theirs) != len(indices)):
+                raise ValueError("the two faces of a foil are cut into different strands")
+            for rank, index in enumerate(indices):
+                partner[index] = theirs[rank] if theirs is not None else -1
+    mesh.__dict__["_face_partners"] = partner
+    return partner
+
+
+def face_coupling(mesh: SheetMesh, frequency_hz: float) -> sp.csr_matrix | None:
+    """The coupling of every face-sheet branch to the one across the foil (complex symmetric), or None."""
+    if frequency_hz <= 0.0 or not _has_faces(mesh):
+        return None
+    partner = face_partners(mesh)
+    rows = np.flatnonzero(partner >= 0)
+    resistance = mesh.resistances()
+    ratio = np.asarray([layer.face_ratios(frequency_hz)[1] for layer in mesh.stackup.layers] + [0.0j])
+    values = resistance[rows] * ratio[_branch_layers(mesh)[rows]]
+    count = mesh.branch_count
+    return sp.csr_matrix((values, (rows, partner[rows])), shape=(count, count))
+
+
 def _branch_layers(mesh: SheetMesh) -> np.ndarray:
     """The layer of every branch in mesh order; -1 for the vertical branches."""
 
@@ -1540,7 +1618,11 @@ def _near_impedance(
     near = sp.csr_matrix((near.data[same], (near.row[same], near.col[same])), shape=near.shape)
     active_index = np.flatnonzero(active_branches)
     near = near[active_index][:, active_index]
-    return (sp.diags(resistance[active_branches]) + 1j * omega * near).tocsr()
+    local = sp.diags(resistance[active_branches])
+    coupling = face_coupling(mesh, omega / (2.0 * math.pi))
+    if coupling is not None:
+        local = local + coupling[active_index][:, active_index]
+    return (local + 1j * omega * near).tocsr()
 
 
 # Columns of a lockstep group the near LU solves together on one thread.
@@ -1852,8 +1934,12 @@ def _residual_weights(
     own = np.concatenate([_inline_self_inductance(mesh, operator), _vertical_self_inductance(mesh, operator)])
     inductance = float(np.median(own)) if own.size else 0.0
     active_resistance = resistance[active_branches]
-    resistance_scale = float(np.median(active_resistance)) if active_resistance.size else 0.0
-    scale = abs(complex(resistance_scale, omega * inductance))
+    if active_resistance.size:
+        real_scale = float(np.median(np.real(active_resistance)))
+        imag_scale = float(np.median(np.imag(active_resistance))) if np.iscomplexobj(active_resistance) else 0.0
+    else:
+        real_scale, imag_scale = 0.0, 0.0
+    scale = abs(complex(real_scale, imag_scale + omega * inductance))
     if not (math.isfinite(scale) and scale > 0.0):
         scale = 1.0
     branches = int(np.count_nonzero(active_branches))

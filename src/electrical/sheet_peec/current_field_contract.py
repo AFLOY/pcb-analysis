@@ -29,7 +29,7 @@ from .sheet_peec import (
     memory_share, solve_sheet_cases,
 )
 from .sheet_results import cell_current_density_phasor, sheet_fields
-from .skin_filaments import filament_links, graded_filaments, skin_depth_m, tube_resistance_ratio
+from .skin_filaments import face_sheets, filament_links, graded_filaments, skin_depth_m, tube_resistance_ratio
 
 CURRENT_FIELD_PROBLEM_SCHEMA = "current-field-problem/v1"
 # v2 carries the grid lines (``x_edges_mm``, ``y_edges_mm``) instead of one pitch,
@@ -490,7 +490,21 @@ class _SheetGeometry:
 def _filament_cuts(
     layers: Sequence[CurrentFieldLayer], frequency_hz: float, settings: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """How each layer's thickness is cut into filaments at one frequency."""
+    """How each layer's thickness is cut into filaments at one frequency.
+
+    ``thickness_model`` ``"filaments"`` (the default) grades them by the skin
+    depth; ``"faces"`` makes every layer two face sheets whatever the frequency."""
+    model = str(settings.get("thickness_model", "filaments"))
+    if model not in {"filaments", "faces"}:
+        raise ValueError("thickness_model must be 'filaments' or 'faces'")
+    if model == "faces" and frequency_hz > 0.0:
+        return {
+            layer.name: face_sheets(
+                layer.thickness_mm * 1e-3, layer.center_z_mm * 1e-3, frequency_hz,
+                resistivity_ohm_m=layer.resistivity_ohm_m,
+            )
+            for layer in layers
+        }
     return {
         layer.name: graded_filaments(
             layer.thickness_mm * 1e-3,

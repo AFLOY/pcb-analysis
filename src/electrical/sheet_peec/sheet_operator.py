@@ -59,6 +59,11 @@ class SheetLayer:
     z_m: float
     thickness_m: float
     resistivity_ohm_m: float = COPPER_RESISTIVITY_OHM_M
+    face_depth_m: float | None = None
+    """Set on a face sheet: the copper behind it (half the foil it is a face of).
+
+    ``thickness_m`` is then only the thin bar the inductance sees at the face;
+    the layer conducts as a slab ``face_depth_m`` deep seen from one side."""
 
     def __post_init__(self) -> None:
         if not str(self.name):
@@ -69,6 +74,11 @@ class SheetLayer:
                 raise ValueError(f"{field} must be finite and positive")
             object.__setattr__(self, field, value)
         object.__setattr__(self, "z_m", float(self.z_m))
+        if self.face_depth_m is not None:
+            depth = float(self.face_depth_m)
+            if not np.isfinite(depth) or depth <= 0.0:
+                raise ValueError("face_depth_m must be finite and positive")
+            object.__setattr__(self, "face_depth_m", depth)
 
     @property
     def sheet_resistance_ohm(self) -> float:
@@ -77,7 +87,41 @@ class SheetLayer:
         A branch of a uniform grid is as long as it is wide, so its resistance
         is this regardless of the pitch.
         """
-        return self.resistivity_ohm_m / self.thickness_m
+        return self.resistivity_ohm_m / (self.face_depth_m if self.face_depth_m is not None else self.thickness_m)
+
+    def face_ratios(self, frequency_hz: float) -> tuple[complex, complex]:
+        """A square's own impedance and its coupling to the square across the foil, at
+        ``frequency_hz``, as multiples of its direct-current resistance ``rho / d``.
+
+        ``(1, 0)`` for an ordinary layer, whose current the mesh takes as
+        uniform through it.  Two face sheets stand for a foil ``2 d`` thick
+        with free space between them, so what each carries is the copper's
+        response less the free space's (the differential surface admittance
+        of a slab).  Their sum mode, the faces sharing the current, is the
+        slab seen from both sides, ``eta coth(gamma d)``; their difference
+        mode is set so that the pair lets through the flux of a tangential
+        field that the slab does, ``T = tanh(gamma d) / (gamma d)`` of it:
+        ``j omega mu d T / (1 - T)``, which is ``3 rho / d`` at low frequency
+        and the surface impedance ``eta`` at high.  The own impedance is half
+        their sum and the coupling half their difference: ``(2, -1)`` at low
+        frequency, the two in parallel the foil."""
+        if self.face_depth_m is None or frequency_hz <= 0.0:
+            return 1.0 + 0.0j, 0.0j
+        gamma_d = np.sqrt(2j * np.pi * frequency_hz * 4.0e-7 * np.pi / self.resistivity_ohm_m) * self.face_depth_m
+        square = gamma_d * gamma_d                     # j omega mu sigma d^2: j omega mu d over rho / d
+        if abs(gamma_d) < 1e-2:
+            share = 1.0 + square / 3.0
+            difference = 3.0 + 6.0 * square / 5.0
+        else:
+            hyperbolic = np.tanh(gamma_d)
+            through = hyperbolic / gamma_d
+            share = gamma_d / hyperbolic
+            difference = square * through / (1.0 - through)
+        return complex((share + difference) / 2.0), complex((share - difference) / 2.0)
+
+    def impedance_ratio(self, frequency_hz: float) -> complex:
+        """The first of :meth:`face_ratios`."""
+        return self.face_ratios(frequency_hz)[0]
 
 
 @dataclass(frozen=True)
