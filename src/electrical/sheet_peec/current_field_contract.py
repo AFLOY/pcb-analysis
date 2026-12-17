@@ -487,16 +487,39 @@ class _SheetGeometry:
     solver_path: str | None = None
 
 
+THICKNESS_MODELS = ("auto", "faces", "filaments")
+# Layers thicker than this (e.g. a 3.5 mm copper inlay, where the thickness is
+# many times the in-plane pitch) keep graded thickness filaments under ``auto``;
+# PCB foils up to 0.5 mm take two face sheets once skin splitting is needed.
+FACE_AUTO_MAX_THICKNESS_M = 0.5e-3
+
+
 def _filament_cuts(
-    layers: Sequence[CurrentFieldLayer], frequency_hz: float, settings: Mapping[str, Any]
+    layers: Sequence[CurrentFieldLayer],
+    frequency_hz: float,
+    settings: Mapping[str, Any],
+    *,
+    uniform: bool = True,
+    reference_frequency_hz: float | None = None,
 ) -> dict[str, Any]:
     """How each layer's thickness is cut into filaments at one frequency.
 
-    ``thickness_model`` ``"filaments"`` (the default) grades them by the skin
-    depth; ``"faces"`` makes every layer two face sheets whatever the frequency."""
-    model = str(settings.get("thickness_model", "filaments"))
-    if model not in {"filaments", "faces"}:
-        raise ValueError("thickness_model must be 'filaments' or 'faces'")
+    ``thickness_model``:
+    - ``"auto"`` (default): uses two face sheets (:func:`face_sheets`) for PCB
+      foils (up to :data:`FACE_AUTO_MAX_THICKNESS_M`) on uniform grids with
+      edge strands enabled whenever skin splitting would otherwise require more
+      than one filament (at ``reference_frequency_hz`` when given, e.g. the top
+      frequency of a port sweep, so one mesh serves the whole sweep).  Single-
+      filament low-frequency solves, thick inlays, pFFT graded grids and
+      ``edge_strands=False`` stay on :func:`graded_filaments`.
+    - ``"faces"``: two face sheets for every layer above DC.
+    - ``"filaments"``: graded thickness filaments for every layer.
+    """
+    model = str(settings.get("thickness_model", "auto"))
+    if model not in THICKNESS_MODELS:
+        raise ValueError("thickness_model must be 'auto', 'faces' or 'filaments'")
+    cells_per_skin = float(settings.get("cells_per_skin_depth", 4.0))
+    max_filaments = int(settings.get("maximum_filaments", 64))
     if model == "faces" and frequency_hz > 0.0:
         return {
             layer.name: face_sheets(
@@ -505,23 +528,61 @@ def _filament_cuts(
             )
             for layer in layers
         }
-    return {
-        layer.name: graded_filaments(
-            layer.thickness_mm * 1e-3,
-            layer.center_z_mm * 1e-3,
-            frequency_hz,
+    if model == "filaments" or frequency_hz <= 0.0:
+        return {
+            layer.name: graded_filaments(
+                layer.thickness_mm * 1e-3,
+                layer.center_z_mm * 1e-3,
+                frequency_hz,
+                resistivity_ohm_m=layer.resistivity_ohm_m,
+                cells_per_skin_depth=cells_per_skin,
+                maximum_filaments=max_filaments,
+            )
+            for layer in layers
+        }
+    # model == "auto", frequency_hz > 0.0
+    strands_allowed = (
+        settings.get("edge_strands", "auto") is not False
+        and bool(uniform)
+        and str(settings.get("operator", "auto")) != "pfft"
+    )
+    ref_hz = frequency_hz if reference_frequency_hz is None else float(reference_frequency_hz)
+    cuts: dict[str, Any] = {}
+    for layer in layers:
+        thickness_m = layer.thickness_mm * 1e-3
+        center_z_m = layer.center_z_mm * 1e-3
+        ref_cut = graded_filaments(
+            thickness_m,
+            center_z_m,
+            ref_hz,
             resistivity_ohm_m=layer.resistivity_ohm_m,
-            cells_per_skin_depth=float(
-                settings.get("cells_per_skin_depth", 4.0)
-            ),
-            maximum_filaments=int(settings.get("maximum_filaments", 64)),
+            cells_per_skin_depth=cells_per_skin,
+            maximum_filaments=max_filaments,
         )
-        for layer in layers
-    }
+        if strands_allowed and thickness_m <= FACE_AUTO_MAX_THICKNESS_M and len(ref_cut) > 1:
+            cuts[layer.name] = face_sheets(
+                thickness_m, center_z_m, frequency_hz, resistivity_ohm_m=layer.resistivity_ohm_m
+            )
+        elif ref_hz == frequency_hz:
+            cuts[layer.name] = ref_cut
+        else:
+            cuts[layer.name] = graded_filaments(
+                thickness_m,
+                center_z_m,
+                frequency_hz,
+                resistivity_ohm_m=layer.resistivity_ohm_m,
+                cells_per_skin_depth=cells_per_skin,
+                maximum_filaments=max_filaments,
+            )
+    return cuts
 
 
 def _sheet_geometry(
-    problem: CurrentFieldProblem, settings: Mapping[str, Any], frequency_hz: float | None = None
+    problem: CurrentFieldProblem,
+    settings: Mapping[str, Any],
+    frequency_hz: float | None = None,
+    *,
+    reference_frequency_hz: float | None = None,
 ) -> tuple[SheetMesh, Any, _SheetGeometry]:
     """The mesh and the inductance operator of a problem; its terminals play no part.
 
@@ -533,7 +594,13 @@ def _sheet_geometry(
     sheet_layers = []
     filament_of: dict[str, tuple[int, ...]] = {}
     frequency = problem.frequency_hz if frequency_hz is None else frequency_hz
-    cuts = _filament_cuts(problem.layers, frequency, settings)
+    cuts = _filament_cuts(
+        problem.layers,
+        frequency,
+        settings,
+        uniform=tensor.is_uniform,
+        reference_frequency_hz=reference_frequency_hz,
+    )
     for layer in problem.layers:
         cut = cuts[layer.name]
         indices = tuple(
@@ -1004,7 +1071,7 @@ def conductor_unknowns(problem: CurrentFieldProblem, settings: Mapping[str, Any]
     Counted without building the mesh: a node per occupied cell and filament,
     a branch per pair of neighbours on a filament, the vertical segments.
     """
-    cuts = _filament_cuts(problem.layers, problem.frequency_hz, settings)
+    cuts = _filament_cuts(problem.layers, problem.frequency_hz, settings, uniform=problem.is_uniform)
     unknowns = len(problem.vertical_segments)
     for layer in problem.layers:
         cells = problem.copper_by_layer[layer.name]
@@ -1146,8 +1213,21 @@ def _field_result(
     metrics = dict(fields.metrics)
     metrics.update(backend_metrics)
     via_current = _via_currents(mesh, solution, context.via_name_by_key)
+    face_sheet_layers = [
+        layer.name
+        for layer in context.problem.layers
+        if any(mesh.stackup.layers[index].face_depth_m is not None for index in context.filament_of[layer.name])
+    ]
+    if not face_sheet_layers:
+        resolved_thickness_model = "filaments"
+    elif len(face_sheet_layers) == len(context.problem.layers):
+        resolved_thickness_model = "faces"
+    else:
+        resolved_thickness_model = "mixed"
     metrics.update(
         {
+            "thickness_model": resolved_thickness_model,
+            "face_sheet_layers": face_sheet_layers,
             "bulk_p99_current_density_a_per_mm2": (
                 float(np.percentile(bulk_density, 99.0))
                 if bulk_density.size

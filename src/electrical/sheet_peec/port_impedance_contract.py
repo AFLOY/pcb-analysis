@@ -311,8 +311,21 @@ class PortImpedanceResult:
         )
 
 
-def _cut_key(problem: PortImpedanceProblem, frequency_hz: float, settings: Mapping[str, Any]) -> tuple:
-    cuts = _filament_cuts(problem.layers, frequency_hz, settings)
+def _cut_key(
+    problem: PortImpedanceProblem,
+    frequency_hz: float,
+    settings: Mapping[str, Any],
+    *,
+    reference_frequency_hz: float | None = None,
+) -> tuple:
+    uniform = problem.grid is None or problem.grid.is_uniform
+    cuts = _filament_cuts(
+        problem.layers,
+        frequency_hz,
+        settings,
+        uniform=uniform,
+        reference_frequency_hz=reference_frequency_hz,
+    )
     # A barrel's resistance moves with frequency even where the cut does not;
     # a mesh is reused only while every barrel's Rac/Rdc agrees to 1e-9.
     layer_by_name = {layer.name: layer for layer in problem.layers}
@@ -388,17 +401,17 @@ def solve_port_impedance_problem(
         raise ValueError("port-impedance solves do not allow implicit backend fallback")
     problem = value if isinstance(value, PortImpedanceProblem) else PortImpedanceProblem.from_mapping(value)
     ports = problem.port_groups()
+    top_hz = max(problem.frequencies_hz)
     # Edge strands start half a skin depth wide; across a sweep they are cut
     # once, for the top frequency, so every frequency sees one mesh and the
     # impedance is a smooth function of frequency (cut per frequency, the
     # mesh changed under the refinement and it did not converge).
     if settings.get("edge_strands", "auto") is not False and settings.get("edge_strand_first_um") is None:
-        top = max(problem.frequencies_hz)
-        if top > 0.0:
+        if top_hz > 0.0:
             from electrical.sheet_peec.skin_filaments import skin_depth_m
 
             resistivity = min(layer.resistivity_ohm_m for layer in problem.layers)
-            settings["edge_strand_first_um"] = 0.5e6 * skin_depth_m(top, resistivity)
+            settings["edge_strand_first_um"] = 0.5e6 * skin_depth_m(top_hz, resistivity)
     solve_arguments = {
         "tolerance": float(settings.get("relative_tolerance", 1e-9)),
         "max_iterations": int(settings.get("maximum_iterations", 200)),
@@ -417,10 +430,12 @@ def solve_port_impedance_problem(
 
     def solve_at(frequency: float) -> SheetPortImpedance:
         started = time.perf_counter()
-        key = _cut_key(problem, frequency, settings)
+        key = _cut_key(problem, frequency, settings, reference_frequency_hz=top_hz)
         reused = key in built
         if not reused:
-            mesh, operator, geometry = _sheet_geometry(problem, settings, frequency)
+            mesh, operator, geometry = _sheet_geometry(
+                problem, settings, frequency, reference_frequency_hz=top_hz
+            )
             built[key] = (mesh, operator, _port_pads(problem, geometry.filament_of), geometry.preconditioner)
         mesh, operator, pads, preconditioner = built[key]
         prepared = time.perf_counter()
