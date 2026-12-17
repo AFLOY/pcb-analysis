@@ -431,6 +431,82 @@ are lost (+60..+76 %): a relief needs 0.1 mm or less.  The FEM puts the
 barrel's effective length at D - T/2, but with the footprint filled that is
 not better overall, so the resistance keeps D.
 
+## Two face sheets (`thickness_model="auto"`)
+
+Cutting every foil into graded thickness filaments scales the operator tables
+and near-field LU fill rapidly at high frequency (7 to 9 filaments per 71 um
+foil at 30 to 150 MHz) and forces a frequency sweep to rebuild its mesh
+whenever the filament count changes.  `skin_filaments.face_sheets` replaces a
+foil by two thin sheets on its top and bottom faces (`FACE_SHEET_FRACTION =
+0.05` of the foil thickness) regardless of frequency:
+
+- **Interior slab (`SheetLayer.face_ratios`, `face_coupling`):** each cell's
+  pair of face branches carries the differential surface admittance of the
+  copper slab between them (sum mode `eta coth(gamma d)`, difference mode
+  `j omega mu d T / (1 - T)` with `T = tanh(gamma d) / (gamma d)`), entering
+  the branch impedances, the near preconditioner, the CUDA path and the Joule
+  loss.
+- **Edges (`face_edges.edge_admittance`, `FACE_WALL_PIECES`):** where a foil
+  meets an open edge with `edge_strands` enabled, each face branch adds half of
+  the foil's side wall split from the corner inwards (`0.15 / 0.35 / 0.5`), and
+  its face and wall strands carry the Schur-complement differential surface
+  admittance of a 2D bilinear-FEM edge cross-section computed once per strand
+  layout.
+
+**Default (`thickness_model="auto"`):** `current_field_contract` and
+`port_impedance_contract` default to `thickness_model="auto"`.  A layer takes
+two face sheets when all of the following hold: AC (`frequency_hz > 0`),
+uniform grid with `edge_strands` enabled and `operator != "pfft"`, foil
+thickness `<= FACE_AUTO_MAX_THICKNESS_M` (0.5 mm), and skin splitting would
+otherwise require more than one filament (evaluated at the sweep's top
+frequency in `port_impedance_contract` so the whole sweep shares one mesh).
+Low-frequency single-filament foils, thick inlays (`> 0.5 mm`), pFFT graded
+grids, `edge_strands=False` and `maximum_filaments=1` stay on
+`graded_filaments`.  `thickness_model="filaments"` forces the graded thickness
+cut everywhere and `"faces"` forces face sheets above DC.
+
+Measured (`docs/SHEET_TWO_FACE_SHEETS_RESULTS.json`, commit `6d34f12`,
+tolerance `1e-9`, `OPENBLAS_NUM_THREADS=1`):
+
+1. **Current-field strip pair** (4.8 × 12.0 mm, two 71 um layers 1.48 mm apart,
+   0.2 mm uniform pitch, via wall at far end) on local CPU (AMD Ryzen 7 9700X,
+   Python 3.12.14, NumPy 2.3.5, SciPy 1.17.1, C++ core without MUMPS) and on
+   Flow2 GB200 (`t2-dev`, node `t2038`, driver `610.57.04`, CUDA `13020`,
+   CuPy `14.2.0`, nvmath `1.0.0`, `cudss_quasi_definite_ldlt_host_near`):
+
+| Backend | Frequency | Model (resolved) | Filaments | Branches | Kernel / VRAM | Wall (s) | Speed-up | R (mOhm) | L (nH) | CPU vs CUDA / vs `filaments` |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|---|
+| CPU | 214 kHz | `filaments` (`filaments`) | 1 + 1 | 5,944 | 320.2 KB | 0.174 | — | 1.2766 | 3.1708 | — |
+| CPU | 214 kHz | `auto` (`filaments`) | 1 + 1 | 5,944 | 320.2 KB | 0.145 | 1.20× | 1.2766 | 3.1708 | exact 1-layer match |
+| CPU | 30 MHz | `filaments` (`filaments`) | 7 + 7 | 65,632 | 13,770.8 KB | 70.301 | — | 5.7165 | 3.0378 | — |
+| CPU | 30 MHz | `auto` (`faces`) | 2 + 2 | 18,680 | 1,189.5 KB | 3.653 | 19.24× | 5.6831 | 3.0480 | R -0.58 %, L +0.34 % |
+| CPU | 150 MHz | `filaments` (`filaments`) | 9 + 9 | 88,152 | 22,646.2 KB | 293.185 | — | 12.7333 | 3.0208 | — |
+| CPU | 150 MHz | `auto` (`faces`) | 2 + 2 | 19,336 | 1,189.5 KB | 9.979 | 29.38× | 12.7979 | 3.0314 | R +0.51 %, L +0.35 % |
+| CUDA | 214 kHz | `auto` (`filaments`) | 1 + 1 | 5,944 | 13.0 MB | 0.794 | — | 1.276615 | 3.170797 | `max_v_diff` 1.5e-14 V vs CPU |
+| CUDA | 30 MHz | `filaments` (`filaments`) | 7 + 7 | 65,632 | 427.7 MB | 28.175 | — | 5.716547 | 3.037841 | — |
+| CUDA | 30 MHz | `auto` (`faces`) | 2 + 2 | 18,680 | 119.4 MB | 3.179 | 8.86× | 5.683128 | 3.048033 | `max_v_diff` 8.0e-13 V vs CPU |
+| CUDA | 150 MHz | `filaments` (`filaments`) | 9 + 9 | 88,152 | 603.9 MB | 61.454 | — | 12.733330 | 3.020785 | — |
+| CUDA | 150 MHz | `auto` (`faces`) | 2 + 2 | 19,336 | 124.4 MB | 4.392 | 13.99× | 12.797871 | 3.031426 | `max_v_diff` 4.0e-12 V vs CPU |
+
+2. **Port-impedance sweep** (2.0 × 10.0 mm, two 71 um layers, 0.25 mm pitch,
+   2 ports, 1 / 10 / 30 / 100 MHz, tolerance `1e-9`):
+
+| Backend | Model | Meshes built | Sheet layers | Max iterations | Wall (s) | Speed-up | Note |
+|---|---|---:|---|---|---:|---:|---|
+| CPU (9700X) | `filaments` | 4 | `[6, 10, 14, 18]` | `[18, 63, 92, 116]` | 21.183 | — | — |
+| CPU (9700X) | `auto` | 1 | `[4, 4, 4, 4]` | `[18, 37, 46, 63]` | 1.611 | 13.15× | loop R within -1.41 %, L within +0.42 % |
+| CUDA (GB200) | `filaments` | 4 | `[6, 10, 14, 18]` | `[22, 90, 136, 174]` | 71.687 | — | — |
+| CUDA (GB200) | `auto` | 1 | `[4, 4, 4, 4]` | `[21, 43, 56, 90]` | 3.335 | 21.50× | max Z rel diff vs CPU `auto`: `1.5e-12..7.0e-12` |
+
+On the same GB200 node, `tests/test_face_sheets.py`,
+`tests/test_sheet_cuda_device.py`,
+`tests/test_sheet_peec_cuda_preconditioner.py` and `tests/test_cuda_core.py`
+passed all 28 tests with 0 skipped (99.78 s).  **Decision:** adopted
+(`thickness_model="auto"` as default; `"filaments"` kept as an explicit
+option).  Not measured here: a full real-fill PCB benchmark with MUMPS on
+Flow2 Type I, and thick copper inlays (`> 0.5 mm`, which `auto` keeps on
+`graded_filaments`).
+
 ## Graded grids: precorrected FFT
 
 The convolution operator above needs one pitch: the coupling of two branches

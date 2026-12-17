@@ -1,0 +1,300 @@
+{
+ "benchmark": "Two-face-sheet thickness model (thickness_model='auto' default vs 'filaments') on CPU and CUDA",
+ "measured_utc": "2026-12-17T22:33Z to 2026-12-17T22:49Z",
+ "commit": "6d34f12 (feature/two-face-sheets)",
+ "environment": {
+  "cpu_local": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "native_available": true,
+   "openblas": "OPENBLAS_NUM_THREADS=1",
+   "near_factorization": "superlu (local C++ core without MUMPS)"
+  },
+  "cuda_gb200": {
+   "host": "Flow2 t2-dev, node t2038, job 238790.jobm, aarch64 (4 Grace cores, 31 GB)",
+   "device": "NVIDIA GB200, driver 610.57.04",
+   "cuda_runtime": 13020,
+   "cupy": "14.2.0",
+   "nvmath": "1.0.0",
+   "python": "3.12.16",
+   "numpy": "2.5.4",
+   "scipy": "1.18.1",
+   "native_available": true,
+   "openblas": "OPENBLAS_NUM_THREADS=1",
+   "near_factorization": "cudss_quasi_definite_ldlt_host_near",
+   "cuda_pytest": {
+    "suites": [
+     "tests/test_face_sheets.py",
+     "tests/test_sheet_cuda_device.py",
+     "tests/test_sheet_peec_cuda_preconditioner.py",
+     "tests/test_cuda_core.py"
+    ],
+    "passed": 28,
+    "skipped": 0,
+    "duration_s": 99.78
+   }
+  }
+ },
+ "fixtures": {
+  "current_field_strip_pair": {
+   "geometry": "4.8 x 12.0 mm two-layer go/return strip pair, 71 um Cu, 1.48 mm gap, 0.2 mm uniform pitch, via wall at far end",
+   "tolerance": 1e-09,
+   "frequencies_hz": [214000.0, 30000000.0, 150000000.0]
+  },
+  "port_sweep_strip_pair": {
+   "geometry": "2.0 x 10.0 mm two-layer strip pair, 71 um Cu, 1.48 mm gap, 0.25 mm uniform pitch, 2 ports",
+   "tolerance": 1e-09,
+   "frequencies_hz": [1000000.0, 10000000.0, 30000000.0, 100000000.0]
+  }
+ },
+ "cpu_local_current_field": [
+  {
+   "freq_hz": 214000.0,
+   "req_model": "filaments",
+   "resolved_model": "filaments",
+   "filaments": {"F.Cu": 1, "B.Cu": 1},
+   "branches": 5944,
+   "kernel_kb": 320.2,
+   "wall_s": 0.174,
+   "iters": 31,
+   "residual": 5.054491672480141e-10,
+   "R_mohm": 1.2766,
+   "L_nh": 3.1708,
+   "loss_mw": 1.2766
+  },
+  {
+   "freq_hz": 214000.0,
+   "req_model": "auto",
+   "resolved_model": "filaments",
+   "filaments": {"F.Cu": 1, "B.Cu": 1},
+   "branches": 5944,
+   "kernel_kb": 320.2,
+   "wall_s": 0.145,
+   "iters": 31,
+   "residual": 5.054491672480141e-10,
+   "R_mohm": 1.2766,
+   "L_nh": 3.1708,
+   "loss_mw": 1.2766
+  },
+  {
+   "freq_hz": 30000000.0,
+   "req_model": "filaments",
+   "resolved_model": "filaments",
+   "filaments": {"F.Cu": 7, "B.Cu": 7},
+   "branches": 65632,
+   "kernel_kb": 13770.8,
+   "wall_s": 70.301,
+   "iters": 493,
+   "residual": 2.6419170866380595e-10,
+   "R_mohm": 5.7165,
+   "L_nh": 3.0378,
+   "loss_mw": 5.7165
+  },
+  {
+   "freq_hz": 30000000.0,
+   "req_model": "auto",
+   "resolved_model": "faces",
+   "filaments": {"F.Cu": 2, "B.Cu": 2},
+   "branches": 18680,
+   "kernel_kb": 1189.5,
+   "wall_s": 3.653,
+   "iters": 195,
+   "residual": 8.947179607643173e-10,
+   "R_mohm": 5.6831,
+   "L_nh": 3.048,
+   "loss_mw": 5.6831,
+   "speedup_vs_filaments": 19.24,
+   "R_rel_diff_vs_filaments": -0.00584,
+   "L_rel_diff_vs_filaments": 0.00336
+  },
+  {
+   "freq_hz": 150000000.0,
+   "req_model": "filaments",
+   "resolved_model": "filaments",
+   "filaments": {"F.Cu": 9, "B.Cu": 9},
+   "branches": 88152,
+   "kernel_kb": 22646.2,
+   "wall_s": 293.185,
+   "iters": 1289,
+   "residual": 6.726461596126445e-10,
+   "R_mohm": 12.7333,
+   "L_nh": 3.0208,
+   "loss_mw": 12.7333
+  },
+  {
+   "freq_hz": 150000000.0,
+   "req_model": "auto",
+   "resolved_model": "faces",
+   "filaments": {"F.Cu": 2, "B.Cu": 2},
+   "branches": 19336,
+   "kernel_kb": 1189.5,
+   "wall_s": 9.979,
+   "iters": 560,
+   "residual": 7.366781627767876e-10,
+   "R_mohm": 12.7979,
+   "L_nh": 3.0314,
+   "loss_mw": 12.7979,
+   "speedup_vs_filaments": 29.38,
+   "R_rel_diff_vs_filaments": 0.00507,
+   "L_rel_diff_vs_filaments": 0.00351
+  }
+ ],
+ "cpu_local_port_sweep": [
+  {
+   "req_model": "filaments",
+   "wall_s": 21.183,
+   "meshes_built": 4,
+   "sheet_layers": [6, 10, 14, 18],
+   "max_iters": [18, 63, 92, 116],
+   "loop_R_mohm_L_nh": [[2.9593, 4.4194], [5.8164, 4.3224], [10.382, 4.2852], [18.7384, 4.2601]]
+  },
+  {
+   "req_model": "auto",
+   "wall_s": 1.611,
+   "meshes_built": 1,
+   "sheet_layers": [4, 4, 4, 4],
+   "max_iters": [18, 37, 46, 63],
+   "loop_R_mohm_L_nh": [[2.9521, 4.4349], [5.7746, 4.3376], [10.2361, 4.3022], [18.6383, 4.2781]],
+   "speedup_vs_filaments": 13.15
+  }
+ ],
+ "cuda_gb200_current_field": [
+  {
+   "freq_hz": 214000.0,
+   "backend": "cuda",
+   "req_model": "auto",
+   "resolved_model": "filaments",
+   "filaments": {"F.Cu": 1, "B.Cu": 1},
+   "branches": 5944,
+   "wall_s": 0.794,
+   "cuda_prepare_ms": 60.5,
+   "cuda_solve_ms": 185.8,
+   "cuda_peak_mb": 13.0,
+   "iters": 3,
+   "converged": true,
+   "residual": 1.8339289539375216e-13,
+   "R_mohm": 1.276615,
+   "L_nh": 3.170797,
+   "vs_cpu_auto_max_v_diff": 1.4696535557446488e-14
+  },
+  {
+   "freq_hz": 30000000.0,
+   "backend": "cuda",
+   "req_model": "filaments",
+   "resolved_model": "filaments",
+   "filaments": {"F.Cu": 7, "B.Cu": 7},
+   "branches": 65632,
+   "wall_s": 28.175,
+   "cuda_prepare_ms": 2027.5,
+   "cuda_solve_ms": 6107.4,
+   "cuda_peak_mb": 427.7,
+   "iters": 8,
+   "converged": true,
+   "residual": 7.941901681796337e-11,
+   "R_mohm": 5.716547,
+   "L_nh": 3.037841
+  },
+  {
+   "freq_hz": 30000000.0,
+   "backend": "cuda",
+   "req_model": "auto",
+   "resolved_model": "faces",
+   "filaments": {"F.Cu": 2, "B.Cu": 2},
+   "branches": 18680,
+   "wall_s": 3.179,
+   "cuda_prepare_ms": 372.9,
+   "cuda_solve_ms": 1038.1,
+   "cuda_peak_mb": 119.4,
+   "iters": 5,
+   "converged": true,
+   "residual": 2.0505324091033214e-11,
+   "R_mohm": 5.683128,
+   "L_nh": 3.048033,
+   "vs_cpu_auto_max_v_diff": 7.97064610017411e-13,
+   "speedup_vs_cuda_filaments": 8.86
+  },
+  {
+   "freq_hz": 150000000.0,
+   "backend": "cuda",
+   "req_model": "filaments",
+   "resolved_model": "filaments",
+   "filaments": {"F.Cu": 9, "B.Cu": 9},
+   "branches": 88152,
+   "wall_s": 61.454,
+   "cuda_prepare_ms": 3563.0,
+   "cuda_solve_ms": 23788.0,
+   "cuda_peak_mb": 603.9,
+   "iters": 16,
+   "converged": true,
+   "residual": 4.3050294246820234e-10,
+   "R_mohm": 12.73333,
+   "L_nh": 3.020785
+  },
+  {
+   "freq_hz": 150000000.0,
+   "backend": "cuda",
+   "req_model": "auto",
+   "resolved_model": "faces",
+   "filaments": {"F.Cu": 2, "B.Cu": 2},
+   "branches": 19336,
+   "wall_s": 4.392,
+   "cuda_prepare_ms": 232.2,
+   "cuda_solve_ms": 2371.3,
+   "cuda_peak_mb": 124.4,
+   "iters": 9,
+   "converged": true,
+   "residual": 1.2553470357013934e-10,
+   "R_mohm": 12.797871,
+   "L_nh": 3.031426,
+   "vs_cpu_auto_max_v_diff": 4.016865624903012e-12,
+   "speedup_vs_cuda_filaments": 13.99
+  }
+ ],
+ "cuda_gb200_port_sweep": [
+  {
+   "backend": "cuda",
+   "req_model": "filaments",
+   "wall_s": 71.687,
+   "meshes_built": 4,
+   "mesh_reused": [false, false, false, false],
+   "sheet_layers": [6, 10, 14, 18],
+   "max_iters": [22, 90, 136, 174],
+   "converged": true,
+   "loop_R_mohm_L_nh": [[2.959264, 4.419364], [5.816373, 4.322352], [10.382046, 4.285171], [18.738393, 4.260066]]
+  },
+  {
+   "backend": "cuda",
+   "req_model": "auto",
+   "wall_s": 3.335,
+   "meshes_built": 1,
+   "mesh_reused": [false, true, true, true],
+   "sheet_layers": [4, 4, 4, 4],
+   "max_iters": [21, 43, 56, 90],
+   "converged": true,
+   "loop_R_mohm_L_nh": [[2.952069, 4.434901], [5.774567, 4.33764], [10.236141, 4.302185], [18.63829, 4.278088]],
+   "vs_cpu_auto_z_rel": [6.959504080785493e-12, 3.3764757104038243e-12, 1.5498139671301525e-12, 1.5492904609670203e-12],
+   "speedup_vs_cuda_filaments": 21.50
+  },
+  {
+   "backend": "cpu",
+   "req_model": "auto",
+   "wall_s": 14.189,
+   "meshes_built": 1,
+   "mesh_reused": [false, true, true, true],
+   "sheet_layers": [4, 4, 4, 4],
+   "max_iters": [18, 37, 46, 63],
+   "converged": true,
+   "loop_R_mohm_L_nh": [[2.952069, 4.434901], [5.774567, 4.33764], [10.236141, 4.302185], [18.63829, 4.278088]]
+  }
+ ],
+ "not_measured": [
+  "Full real-fill PCB benchmark with MUMPS on Flow2 Type I (measured here on the 2-layer strip pair fixtures on local CPU SuperLU and Flow2 GB200 CUDA cuDSS).",
+  "Two-face sheets on thick copper inlays (> 0.5 mm): auto intentionally keeps graded thickness filaments above FACE_AUTO_MAX_THICKNESS_M."
+ ],
+ "decision": {
+  "adopted": true,
+  "what": "Two-face-sheet thickness model (skin_filaments.face_sheets, face_edges.edge_admittance, slab and edge face_coupling on CPU and CUDA) with thickness_model='auto' as the default in current_field_contract and port_impedance_contract; 'filaments' remains available as an explicit option."
+ }
+}
