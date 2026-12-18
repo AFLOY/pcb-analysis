@@ -4,6 +4,47 @@ Release notes for [pcb-analysis](https://pypi.org/project/pcb-analysis/).
 Each version is published from the `vX.Y.Z` tag by the `Release` workflow.
 Versions before 0.7.0 were not tagged; see the Git history.
 
+## 0.15.0
+
+CPU sheet PEEC solves with `near` preconditioning now use Intel oneMKL PARDISO
+when `libmkl_rt` is available, paired with OpenMP-parallel GMRES Arnoldi
+orthogonalisation and batched real/imaginary complex FFT applications.
+Installations without oneMKL continue falling back transparently to MUMPS and
+then SuperLU.
+
+- **Intel oneMKL PARDISO near preconditioner (`electrical.sheet_peec.mkl_pardiso`):**
+  dynamically loads `libmkl_rt` (via library path or `MKLROOT`) with
+  `near_factorization="mkl_pardiso"` prioritized first under `"auto"`
+  (`mkl_pardiso` -> `mumps_quasi_definite` -> `superlu`). Automatically matches
+  the MKL OpenMP threading layer to the loaded C++ core (`INTEL` for `libiomp5`
+  or LLVM/AOCC `libomp`, `GNU` for GCC `libgomp`), defaults
+  `near_factor_threads` to `min(thread_budget(), 32)` (`1` for systems `< 2048`
+  unknowns for bit reproducibility across thread budgets), falls back to
+  minimum-degree ordering on tiny disconnected graphs, applies a single
+  automatic refinement step if `check_residual > 1e-3`, and solves multi-RHS
+  lockstep blocks column-by-column (`nrhs=1`) to preserve bit-identity with
+  single-case solves.
+- **Parallel OpenMP GMRES orthogonalisation (`electrical._pcbcore.linalg`):**
+  adds fixed-block (`kBlock = 4096`) OpenMP DGKS CGS2 `arnoldi_orthogonalize`
+  and `combine_basis` used by both single-case restarted GMRES
+  (`_gmres_restarted`) and multi-RHS lockstep GMRES (`_lockstep_cycles`),
+  keeping bit-identical results across thread counts and between alone and
+  side-by-side solves.
+- **Single-case complex FFT batching:** `impedance()` batches real and imaginary
+  parts of complex vectors through one `operator.apply_many` call.
+- **Measured CPU speed-ups (`docs/SHEET_ONEMKL_PARDISO_RESULTS.json`, zero manual
+  env tuning):** on Flow2 Type I (2x EPYC 9965, oneMKL 2026.1.0, AOCC 5.2.0 /
+  `icpx`), `LM5145EVM` 0.1 mm hot loop (462k, 30 MHz, `tol=1e-6`) dropped from
+  165.415 s (`main` MUMPS `t=1`) to 45.182 s at `t=32` (3.66×) and 44.714 s at
+  `t=48` (3.70×, `icpx` `t=32`: 49.843 s, 3.32×), `LM5145EVM` 0.2 mm `auto`
+  2-face (302k) from 80.658 s to 22.924 s at `t=16` (3.52×), and a 0.1 mm
+  2-layer plane (599k, 800 kHz, `tol=1e-9`) from 23.155 s to 9.294 s (2.49×).
+  At equal `t=8` on the same node (`job 240908.jobm`), oneMKL beat MUMPS `t=8`
+  (`ICNTL(48)=0` / `ICNTL(48)=1`) by 2.47–2.53× on 0.1 mm hot loop, 2.80–2.83×
+  (1.82–1.84× vs `ICNTL(48)=1`) on 0.2 mm 2-face, and 1.88× on 0.1 mm plane.
+  On a local 8-core Ryzen 7 9700X (~37.7 GB/s RAM), `t=8` oneMKL vs MUMPS `t=8`
+  was 1.43× (1-sheet), 1.50× (2-face), and 1.42× (plane).
+
 ## 0.14.2
 
 High-frequency sheet PEEC foils now default to a two-face-sheet thickness model
