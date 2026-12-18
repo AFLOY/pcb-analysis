@@ -1523,9 +1523,20 @@ automatic OpenMP layer detection, no `OMP_PROC_BIND` tuning).
 | | **oneMKL + parGMRES + FFT batch (AOCC, `t=48`)** | **9.294** | **2.49x** | **3.811** | **1.128** | **2.619** | **108** | — |
 | | oneMKL + parGMRES + FFT batch (`icpx`, `t=32`) | 9.451 | 2.45x | 4.129 | 1.028 | 2.466 | 96 | — |
 
+Equal-thread `t=8` comparison on the same Flow2 node (`t1251`, `budget=8`,
+parallel GMRES + FFT batching enabled for every row, job `240908.jobm`):
+
+| Fixture | MUMPS `t=8` (`ICNTL(48)=0` default, GCC) | MUMPS `t=8` (`ICNTL(48)=1` L0 tree, GCC) | oneMKL `t=8` (GCC / `gnu`) | oneMKL `t=8` (AOCC / `intel`) |
+|---|---:|---:|---:|---:|
+| LM5145EVM 0.1 mm (462k) | 170.272 s (`173.53 ms`/solve) | 235.275 s (`266.05 ms`/solve) | **68.983 s** (`40.42 ms`, 2.47x) | **67.168 s** (`38.03 ms`, 2.53x) |
+| LM5145EVM 0.2 mm 2-face (302k) | 84.354 s (`215.92 ms`/solve) | 54.799 s (`122.26 ms`/solve) | **30.131 s** (`49.79 ms`, 2.80x) | **29.856 s** (`49.56 ms`, 2.83x) |
+| 0.1 mm 2-layer plane (599k) | 23.411 s (`209.05 ms`/solve) | 25.948 s (`275.60 ms`/solve) | **12.478 s** (`51.81 ms`, 1.88x) | **12.426 s** (`55.41 ms`, 1.88x) |
+
 On the local workstation (Ryzen 7 9700X, 8 threads, single-channel ~37.7 GB/s
-RAM), LM5145EVM 0.2 mm dropped from 32.61 s to 21.25 s (1.53x, 1-sheet) and
-from 76.39 s to 51.44 s (1.49x, `auto` 2-face).
+RAM, parallel GMRES + FFT batching enabled), `t=8` MUMPS vs `t=8` oneMKL gave:
+LM5145EVM 0.2 mm 1-sheet `30.929 s` vs `21.564 s` (1.43x), `auto` 2-face
+`76.626 s` vs `51.002 s` (1.50x), and 0.2 mm 2-layer plane `3.936 s` vs
+`2.779 s` (1.42x).
 
 **Measured, not adopted:** PARDISO `iparm[20]=1` (2x2 Bunch–Kaufman, +30% solve
 time, slower E2E), always-on iterative refinement `iparm[7]=1/2/-2` (no
