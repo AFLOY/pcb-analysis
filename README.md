@@ -47,11 +47,35 @@ Requirements:
 - Optional: an NVIDIA driver with CUDA 13.x for `[cuda]`. Run `nvidia-smi` to check it.
 - `kicad-cli` (KiCad 8 or later) for the KiCad path below.
 
+> **Performance note — compile the native C++ core (`electrical._pcbcore`) for real boards.**
+> The PyPI wheel is pure Python and does **not** ship precompiled native binaries.
+> Without building the C++ core, CPU solves fall back to pure Python / SciPy
+> (single-threaded SuperLU and single-threaded GMRES, falling back further to the
+> slower `block` preconditioner above 400k unknowns), which is **much slower**
+> on realistic PCBs.
+>
+> For full CPU performance, build the native OpenMP C++ core from a clone:
+>
+> ```console
+> git clone https://github.com/AFLOY/pcb-analysis.git
+> cd pcb-analysis
+> pip install -e '.[native]'
+> cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
+> cmake --build build/native -j
+> ```
+>
+> For AC sheet PEEC on multi-core CPUs, installing **Intel oneMKL** (`libmkl_rt`
+> on `LD_LIBRARY_PATH` or `MKLROOT`, e.g. Intel oneAPI or `pip install mkl`) is
+> also strongly recommended: `near_factorization="auto"` automatically picks
+> parallel oneMKL PARDISO (up to 32 threads) alongside OpenMP-parallel GMRES,
+> delivering 2.5×–3.7× speed-ups over single-threaded MUMPS on large boards.
+> Without oneMKL, link MUMPS (`-DPCB_NATIVE_MUMPS=ON`, see [Development](#development)).
+
 Each release is also attached to its GitHub release (wheel, sdist and
 SHA-256 checksums). To install one without PyPI:
 
 ```console
-pip install 'git+https://github.com/AFLOY/pcb-analysis.git@v0.9.0'
+pip install 'git+https://github.com/AFLOY/pcb-analysis.git@v0.15.0'
 ```
 
 ## How to use: start from KiCad
@@ -134,11 +158,12 @@ Each package README continues from the same export, one step at a time:
 
 Results are bit-for-bit identical only when the input, the machine, the build
 and the thread counts are the same: the thread budget and, for the CPU sheet
-solve with MUMPS, `near_factor_threads`. Results computed with other thread
-counts agree within the solver's tolerance, not to the bit. The MUMPS near
-factor runs on one thread unless `near_factor_threads` (an integer, or
-`"budget"` for the thread budget) asks for more; more threads are faster, and
-the bits then follow the count. Details are in
+solve, `near_factor_threads`. Results computed with other thread
+counts agree within the solver's tolerance, not to the bit. Under
+`near_factorization="auto"`, Intel oneMKL PARDISO (when `libmkl_rt` is
+available) defaults to `min(thread_budget(), 32)` threads (`1` below 2,048
+unknowns), while MUMPS defaults to one thread unless `near_factor_threads`
+(an integer, or `"budget"` for the thread budget) asks for more. Details are in
 [DESIGN.md](https://github.com/AFLOY/pcb-analysis/blob/main/docs/DESIGN.md#reproducibility).
 
 ## Documentation
@@ -172,13 +197,14 @@ Tests that need the C++ kernels are skipped until they are built. The first
 configure downloads SuperLU 7.0.1 (pinned by hash) for the solver core
 `electrical._pcbcore`. `CMakeLists.txt` lists the native targets; `-DPCB_NATIVE_OPENMP=OFF` drops
 OpenMP and `-DPCB_NATIVE_MARCH=x86-64-v3` (for example) replaces
-`-march=native`. `-DPCB_NATIVE_MUMPS=ON -DMUMPS_ROOT=<prefix>` links MUMPS
-for the CPU near preconditioner, the default wherever it is linked; build it
-once per machine with `cpp/third_party/build_mumps.sh` and the same compilers
-as the core. Without it the near preconditioner is factored by SciPy's
-SuperLU, and from 400,000 unknowns the solve falls back to the slower `block`
-preconditioner, whose memory still fits. The scripts in `experiments/` regenerate the numbers quoted
-in `docs/`; run them from the repository root.
+`-march=native`. For the CPU near preconditioner, `near_factorization="auto"`
+uses Intel oneMKL PARDISO dynamically whenever `libmkl_rt` is available,
+otherwise MUMPS when linked (`-DPCB_NATIVE_MUMPS=ON -DMUMPS_ROOT=<prefix>`,
+built once per machine with `cpp/third_party/build_mumps.sh` and the same
+compilers as the core). Without either, the near preconditioner is factored by
+SciPy's SuperLU, and from 400,000 unknowns the solve falls back to the slower
+`block` preconditioner, whose memory still fits. The scripts in `experiments/`
+regenerate the numbers quoted in `docs/`; run them from the repository root.
 
 ## License
 
