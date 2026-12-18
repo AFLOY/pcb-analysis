@@ -1462,3 +1462,77 @@ predates the threshold change above; `auto` now takes near at this size.
 
 Measured device acceptance and CPU comparisons are in
 `docs/SHEET_CUDA_RESULTS.md`.
+
+## Multithreaded CPU acceleration: oneMKL PARDISO and parallel GMRES (`SHEET_ONEMKL_PARDISO_RESULTS.json`)
+
+On CPU solves with `near` preconditioning, two serial bottlenecks dominated
+large meshes: MUMPS running on one thread by default (`near_factor_threads=1`)
+and SciPy's restarted GMRES running Arnoldi orthogonalisation on one thread
+under `OPENBLAS_NUM_THREADS=1`.
+
+Three changes were adopted together on `feature/sheet-onemkl-gmres`:
+
+1. **Intel oneMKL PARDISO near preconditioner (`near_factorization="mkl_pardiso"`)**:
+   - Loaded dynamically from `libmkl_rt` (`MKLROOT` or library path) via
+     `electrical.sheet_peec.mkl_pardiso`.
+   - `near_factorization="auto"` selects `mkl_pardiso` when `libmkl_rt` is
+     available, falling back to `mumps_quasi_definite` then `superlu`.
+   - OpenMP threading layer is matched automatically to the loaded C++ core:
+     `INTEL` when `libiomp5` (oneAPI `icpx`) or LLVM/AOCC `libomp` is loaded
+     (both share the `__kmpc_*` ABI and thread pool), and `GNU` when only
+     GCC's `libgomp` is loaded.  Mixing incompatible runtimes causes severe
+     oversubscription (6x–79x slowdown measured on Flow2).
+   - `near_factor_threads=None` defaults to `min(thread_budget(), 32)` for
+     `mkl_pardiso` (where triangular solve saturates without cross-NUMA
+     degradation; `mumps_quasi_definite` stays at `1`).  Small systems
+     (`< 2048` unknowns) run on one thread for bit reproducibility across
+     budgets, and disconnected small graphs fall back to minimum-degree
+     ordering when METIS returns `error=-2`.  Multi-RHS lockstep calls loop
+     `nrhs=1` per column so every column uses PARDISO's parallel solve and
+     stays bit-identical to single-case solves.
+   - If static pivoting leaves `check_residual > 1e-3`, one automatic
+     refinement step is applied before accepting or rejecting the factor.
+2. **Parallel GMRES Arnoldi orthogonalisation (`electrical._pcbcore.linalg`)**:
+   - `arnoldi_orthogonalize` implements fixed-block (`kBlock = 4096`) OpenMP
+     DGKS selective-reorthogonalisation CGS2 (`combine_basis` for the final
+     update), keeping bit-identical results across every thread count.
+3. **Single-case real/imaginary FFT batching**:
+   - Complex `impedance()` batches real and imaginary parts into a single
+     `operator.apply_many` call, doubling FFT thread parallelism and halving
+     spectral kernel reads.
+
+### Flow2 Type I benchmark (`t1250`, 2x AMD EPYC 9965, oneMKL 2026.1.0, `OPENBLAS_NUM_THREADS=1`)
+
+All `feature` rows use default auto settings (`near_factorization="auto"`,
+automatic OpenMP layer detection, no `OMP_PROC_BIND` tuning).
+
+| Fixture (unknowns, tol) | Variant | Total (s) | Speedup | Precond (s) | FFT (s) | GMRES other (s) | Iters | R / L |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| LM5145EVM 0.1 mm hot loop (462k, 30 MHz, `1e-6`) | `main` MUMPS (`t=1`, `b=32`) | 165.415 | 1.00x | 105.616 | 10.547 | 30.714 | 696 | 14.1515 mΩ / 3.9549 nH |
+| | oneMKL only (AOCC, `t=32`) | 69.518 | 2.38x | 14.335 | 7.368 | 35.046 | 696 | 14.1515 mΩ / 3.9549 nH |
+| | **oneMKL + parGMRES + FFT batch (AOCC, `t=32`)** | **45.182** | **3.66x** | **15.508** | **4.264** | **12.858** | **696** | 14.1515 mΩ / 3.9549 nH |
+| | **oneMKL + parGMRES + FFT batch (AOCC, `t=48`)** | **44.714** | **3.70x** | **14.990** | **4.350** | **12.920** | **696** | 14.1515 mΩ / 3.9549 nH |
+| | oneMKL + parGMRES + FFT batch (`icpx`, `t=32`) | 49.843 | 3.32x | 17.335 | 5.355 | 13.993 | 696 | 14.1515 mΩ / 3.9549 nH |
+| LM5145EVM 0.2 mm `auto` 2-face (302k, 30 MHz, `1e-6`) | `main` MUMPS (`t=1`, `b=32`) | 80.658 | 1.00x | 51.787 | 1.886 | 8.394 | 261 | 16.6821 mΩ / 4.3282 nH |
+| | oneMKL only (AOCC, `t=32`) | 26.446 | 3.05x | 8.689 | 1.260 | 8.382 | 237 | 16.6821 mΩ / 4.3282 nH |
+| | **oneMKL + parGMRES + FFT batch (AOCC, `t=16`)** | **22.924** | **3.52x** | **8.471** | **1.591** | **4.085** | **235** | 16.6821 mΩ / 4.3282 nH |
+| | **oneMKL + parGMRES + FFT batch (AOCC, `t=32`)** | **22.975** | **3.51x** | **9.244** | **1.243** | **4.288** | **239** | 16.6821 mΩ / 4.3282 nH |
+| | oneMKL + parGMRES + FFT batch (`icpx`, `t=32`) | 24.931 | 3.24x | 10.906 | 1.404 | 4.527 | 262 | 16.6821 mΩ / 4.3282 nH |
+| 0.1 mm 2-layer plane (599k, 800 kHz, `1e-9`) | `main` MUMPS (`t=1`, `b=32`) | 23.155 | 1.00x | 12.329 | 1.003 | 2.482 | 62 | — |
+| | **oneMKL + parGMRES + FFT batch (AOCC, `t=32`)** | **9.514** | **2.43x** | **4.148** | **1.101** | **2.547** | **107** | — |
+| | **oneMKL + parGMRES + FFT batch (AOCC, `t=48`)** | **9.294** | **2.49x** | **3.811** | **1.128** | **2.619** | **108** | — |
+| | oneMKL + parGMRES + FFT batch (`icpx`, `t=32`) | 9.451 | 2.45x | 4.129 | 1.028 | 2.466 | 96 | — |
+
+On the local workstation (Ryzen 7 9700X, 8 threads, single-channel ~37.7 GB/s
+RAM), LM5145EVM 0.2 mm dropped from 32.61 s to 21.25 s (1.53x, 1-sheet) and
+from 76.39 s to 51.44 s (1.49x, `auto` 2-face).
+
+**Measured, not adopted:** PARDISO `iparm[20]=1` (2x2 Bunch–Kaufman, +30% solve
+time, slower E2E), always-on iterative refinement `iparm[7]=1/2/-2` (no
+iteration reduction at `tol=1e-6`, slower E2E), diagonal saddle-point
+equilibration (inconsistent across pitches), and `MKL_THREADING_LAYER=TBB`
+under AOCC (88.49 s vs 69.52 s with `INTEL`).
+
+**Decision:** adopted (`SHEET_ONEMKL_PARDISO_RESULTS.json`).  Verified with
+`pytest tests/ -q` both without MKL (638 passed, 31 skipped) and with oneMKL
+auto-selected (643 passed, 26 skipped; CUDA tests skipped on CPU-only host).

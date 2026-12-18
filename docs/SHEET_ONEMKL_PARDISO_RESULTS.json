@@ -1,0 +1,108 @@
+{
+ "schema": "pcb-analysis.sheet-onemkl-gmres-benchmark/v1",
+ "benchmark": "CPU SheetPEEC acceleration: Intel oneMKL PARDISO near preconditioner + OpenMP parallel DGKS CGS2 GMRES orthogonalization + single-case real/imag FFT batching vs MUMPS baseline",
+ "date": "2026-12-18",
+ "decision": {
+  "adopted": true,
+  "components": [
+   "near_factorization='mkl_pardiso' prioritized in 'auto' when libmkl_rt is available (fallback: mumps_quasi_definite -> superlu)",
+   "automatic OpenMP threading layer matching (INTEL for libiomp5/AOCC libomp, GNU for GCC libgomp)",
+   "default near_factor_threads=min(thread_budget(), 32) for mkl_pardiso (MUMPS stays 1)",
+   "OpenMP fixed-block DGKS CGS2 Arnoldi orthogonalization and parallel basis combination in electrical._pcbcore.linalg",
+   "single-case complex impedance real+imag batching through operator.apply_many"
+  ],
+  "not_adopted": [
+   "PARDISO iparm[20]=1 (2x2 Bunch-Kaufman): +30% solve1 cost, slower E2E across 0.20/0.15/0.10 mm",
+   "PARDISO iparm[7]=1/-1/2/-2 always-on iterative refinement: slower E2E on real-PCB tol=1e-6 (696 -> 696 iters, 1.4x-2.0x slower)",
+   "diagonal saddle-point equilibration: mesh-dependent (faster on 0.20 mm, slower on 0.15 mm and worse check_res on 0.10 mm)",
+   "MKL_THREADING_LAYER=TBB with AOCC: 88.49 s vs 69.52 s with INTEL on LM5145EVM 0.1 mm"
+  ]
+ },
+ "environment": {
+  "flow2_type1": {
+   "node": "t1250 (Flow2 Type I t1-debug, 1 full node)",
+   "cpu": "2x AMD EPYC 9965 (384 cores, 8 NUMA NPS4, ~870 GB/s STREAM Triad)",
+   "os": "RHEL 9.8",
+   "onemkl": "Intel oneAPI Math Kernel Library 2026.1-Product Build 20260612 (oneapi/2026.1.0)",
+   "compilers_tested": [
+    "GCC 15.2.1 (libgomp.so.1)",
+    "AOCC 5.2.0 (clang 17.0.6, libomp.so)",
+    "Intel oneAPI DPC++/C++ 2026.1.0 (icpx, libiomp5.so)"
+   ],
+   "openblas_num_threads": 1,
+   "pbs_jobs": ["238881.jobm", "239309.jobm", "240590.jobm", "240688.jobm", "240770.jobm"]
+  },
+  "local_workstation": {
+   "cpu": "AMD Ryzen 7 9700X (8 cores, 14.2 GiB RAM, ~37.7 GB/s 8-thread read)",
+   "compiler": "AOCC 5.2.0 (clang 17.0.6, libomp.so, MUMPS 5.9.1)",
+   "onemkl": "Intel oneAPI Math Kernel Library 2026.3-Product Build 20261215 (isolated pip mkl)",
+   "python": "3.12.14",
+   "openblas_num_threads": 1
+  }
+ },
+ "flow2_results": {
+  "evm2l_0p1mm_hot_loop_30MHz_tol1e-6": {
+   "fixture": "experiments/fixtures/evm2l_hot_loop/evm2l_loop_0p1mm_point.problem.json.gz",
+   "unknowns": 462302,
+   "frequency_hz": 30000000.0,
+   "tolerance": 1e-6,
+   "reference_R_mohm": 14.1515,
+   "reference_L_nh": 3.9549,
+   "rows": [
+    {"label": "main MUMPS (GCC, t=1, budget=32)", "job": "239309.jobm", "total_s": 165.415, "speedup": 1.00, "iters": 696, "init_s": 5.613, "precond_s": 105.616, "precond_ms_avg": 150.02, "fft_s": 10.547, "edge_s": 10.256, "gmres_other_s": 30.714, "check_res": 5.82e-13, "R_mohm": 14.1515, "L_nh": 3.9549},
+    {"label": "oneMKL only (GCC + GNU, t=32, nobind)", "job": "240590.jobm", "total_s": 73.956, "speedup": 2.24, "iters": 696, "init_s": 1.517, "precond_s": 20.632, "precond_ms_avg": 29.31, "fft_s": 8.392, "edge_s": 8.944, "gmres_other_s": 31.829, "check_res": 3.44e-06, "R_mohm": 14.1515, "L_nh": 3.9549},
+    {"label": "oneMKL only (AOCC + INTEL, t=32, nobind)", "job": "240688.jobm", "total_s": 69.518, "speedup": 2.38, "iters": 696, "init_s": 1.432, "precond_s": 14.335, "precond_ms_avg": 20.36, "fft_s": 7.368, "edge_s": 8.712, "gmres_other_s": 35.046, "check_res": 4.78e-06, "R_mohm": 14.1515, "L_nh": 3.9549},
+    {"label": "oneMKL + parallel GMRES + FFT batch (AOCC, auto, t=8)", "job": "240770.jobm", "total_s": 64.910, "speedup": 2.55, "iters": 696, "init_s": 1.926, "precond_s": 25.630, "precond_ms_avg": 36.41, "fft_s": 11.526, "edge_s": 8.167, "gmres_other_s": 14.792, "check_res": 4.73e-06, "R_mohm": 14.1515, "L_nh": 3.9549},
+    {"label": "oneMKL + parallel GMRES + FFT batch (AOCC, auto, t=16)", "job": "240770.jobm", "total_s": 51.413, "speedup": 3.22, "iters": 696, "init_s": 1.600, "precond_s": 19.274, "precond_ms_avg": 27.38, "fft_s": 6.774, "edge_s": 8.145, "gmres_other_s": 12.880, "check_res": 4.71e-06, "R_mohm": 14.1515, "L_nh": 3.9549},
+    {"label": "oneMKL + parallel GMRES + FFT batch (AOCC, auto, t=32)", "job": "240770.jobm", "total_s": 45.182, "speedup": 3.66, "iters": 696, "init_s": 1.456, "precond_s": 15.508, "precond_ms_avg": 22.03, "fft_s": 4.264, "edge_s": 8.302, "gmres_other_s": 12.858, "check_res": 4.76e-06, "R_mohm": 14.1515, "L_nh": 3.9549},
+    {"label": "oneMKL + parallel GMRES + FFT batch (AOCC, auto, t=48 -> fthr=32)", "job": "240770.jobm", "total_s": 44.714, "speedup": 3.70, "iters": 696, "init_s": 1.453, "precond_s": 14.990, "precond_ms_avg": 21.29, "fft_s": 4.350, "edge_s": 8.327, "gmres_other_s": 12.920, "check_res": 4.74e-06, "R_mohm": 14.1515, "L_nh": 3.9549},
+    {"label": "oneMKL + parallel GMRES + FFT batch (icpx, auto, t=32)", "job": "240770.jobm", "total_s": 49.843, "speedup": 3.32, "iters": 696, "init_s": 2.078, "precond_s": 17.335, "precond_ms_avg": 24.62, "fft_s": 5.355, "edge_s": 8.405, "gmres_other_s": 13.993, "check_res": 3.41e-06, "R_mohm": 14.1515, "L_nh": 3.9549}
+   ]
+  },
+  "evm2l_0p2mm_hot_loop_auto_2face_30MHz_tol1e-6": {
+   "fixture": "experiments/fixtures/evm2l_hot_loop/evm2l_loop_0p2mm_point.problem.json.gz (thickness_model='auto' -> faces)",
+   "unknowns": 301560,
+   "frequency_hz": 30000000.0,
+   "tolerance": 1e-6,
+   "reference_R_mohm": 16.6821,
+   "reference_L_nh": 4.3282,
+   "rows": [
+    {"label": "main MUMPS (GCC, t=1, budget=32)", "job": "240590.jobm", "total_s": 80.658, "speedup": 1.00, "iters": 261, "init_s": 11.630, "precond_s": 51.787, "precond_ms_avg": 195.42, "fft_s": 1.886, "edge_s": 3.360, "gmres_other_s": 8.394, "check_res": 1.60e-12, "R_mohm": 16.6821, "L_nh": 4.3282},
+    {"label": "oneMKL only (AOCC + INTEL, t=32, nobind)", "job": "240688.jobm", "total_s": 26.446, "speedup": 3.05, "iters": 237, "init_s": 1.854, "precond_s": 8.689, "precond_ms_avg": 36.21, "fft_s": 1.260, "edge_s": 3.103, "gmres_other_s": 8.382, "check_res": 1.68e-05, "R_mohm": 16.6821, "L_nh": 4.3282},
+    {"label": "oneMKL + parallel GMRES + FFT batch (AOCC, auto, t=16)", "job": "240770.jobm", "total_s": 22.924, "speedup": 3.52, "iters": 235, "init_s": 2.387, "precond_s": 8.471, "precond_ms_avg": 35.59, "fft_s": 1.591, "edge_s": 3.099, "gmres_other_s": 4.085, "check_res": 1.54e-05, "R_mohm": 16.6821, "L_nh": 4.3282},
+    {"label": "oneMKL + parallel GMRES + FFT batch (AOCC, auto, t=32)", "job": "240770.jobm", "total_s": 22.975, "speedup": 3.51, "iters": 239, "init_s": 1.929, "precond_s": 9.244, "precond_ms_avg": 38.20, "fft_s": 1.243, "edge_s": 3.099, "gmres_other_s": 4.288, "check_res": 1.61e-05, "R_mohm": 16.6821, "L_nh": 4.3282},
+    {"label": "oneMKL + parallel GMRES + FFT batch (icpx, auto, t=32)", "job": "240770.jobm", "total_s": 24.931, "speedup": 3.24, "iters": 262, "init_s": 1.951, "precond_s": 10.906, "precond_ms_avg": 41.00, "fft_s": 1.404, "edge_s": 3.368, "gmres_other_s": 4.527, "check_res": 1.74e-05, "R_mohm": 16.6821, "L_nh": 4.3282}
+   ]
+  },
+  "plane_0p1mm_2layer_800kHz_tol1e-9": {
+   "fixture": "33.0 x 30.3 mm 2-layer copper plane with via grid, 0.10 mm pitch",
+   "unknowns": 598714,
+   "frequency_hz": 800000.0,
+   "tolerance": 1e-9,
+   "rows": [
+    {"label": "main MUMPS (GCC, t=1, budget=32)", "job": "239309.jobm", "total_s": 23.155, "speedup": 1.00, "iters": 62, "init_s": 6.798, "precond_s": 12.329, "precond_ms_avg": 189.67, "fft_s": 1.003, "gmres_other_s": 2.482, "check_res": 4.11e-13},
+    {"label": "oneMKL + parallel GMRES + FFT batch (AOCC, auto, t=16)", "job": "240770.jobm", "total_s": 9.563, "speedup": 2.42, "iters": 107, "init_s": 1.533, "precond_s": 4.122, "precond_ms_avg": 37.47, "fft_s": 1.097, "gmres_other_s": 2.416, "check_res": 2.29e-05},
+    {"label": "oneMKL + parallel GMRES + FFT batch (AOCC, auto, t=32)", "job": "240770.jobm", "total_s": 9.514, "speedup": 2.43, "iters": 107, "init_s": 1.317, "precond_s": 4.148, "precond_ms_avg": 37.70, "fft_s": 1.101, "gmres_other_s": 2.547, "check_res": 2.29e-05},
+    {"label": "oneMKL + parallel GMRES + FFT batch (AOCC, auto, t=48 -> fthr=32)", "job": "240770.jobm", "total_s": 9.294, "speedup": 2.49, "iters": 108, "init_s": 1.337, "precond_s": 3.811, "precond_ms_avg": 34.33, "fft_s": 1.128, "gmres_other_s": 2.619, "check_res": 2.29e-05},
+    {"label": "oneMKL + parallel GMRES + FFT batch (icpx, auto, t=32)", "job": "240770.jobm", "total_s": 9.451, "speedup": 2.45, "iters": 96, "init_s": 1.421, "precond_s": 4.129, "precond_ms_avg": 41.71, "fft_s": 1.028, "gmres_other_s": 2.466, "check_res": 7.18e-05}
+   ]
+  }
+ },
+ "local_results": {
+  "evm2l_0p2mm_hot_loop_30MHz_tol1e-6_budget8": [
+   {"case": "0.2mm 1-sheet (123k)", "variant": "main MUMPS (t=1)", "total_s": 32.608, "precond_s": 19.409, "fft_s": 4.036, "gmres_other_s": 5.189, "iters": 570},
+   {"case": "0.2mm 1-sheet (123k)", "variant": "feature MUMPS (t=1) + parGMRES + FFT batch", "total_s": 30.50, "precond_s": 17.89, "fft_s": 3.39, "gmres_other_s": 5.42, "iters": 570},
+   {"case": "0.2mm 1-sheet (123k)", "variant": "feature oneMKL (t=8) + parGMRES + FFT batch", "total_s": 21.25, "precond_s": 9.48, "fft_s": 3.30, "gmres_other_s": 5.25, "iters": 570},
+   {"case": "0.2mm auto 2-face (302k)", "variant": "main MUMPS (t=1)", "total_s": 76.390, "precond_s": 46.863, "fft_s": 5.711, "gmres_other_s": 7.093, "iters": 261},
+   {"case": "0.2mm auto 2-face (302k)", "variant": "feature MUMPS (t=1) + parGMRES + FFT batch", "total_s": 74.60, "precond_s": 44.09, "fft_s": 5.38, "gmres_other_s": 9.91, "iters": 261},
+   {"case": "0.2mm auto 2-face (302k)", "variant": "feature oneMKL (t=8) + parGMRES + FFT batch", "total_s": 51.44, "precond_s": 27.58, "fft_s": 5.00, "gmres_other_s": 9.97, "iters": 240}
+  ]
+ },
+ "verification": {
+  "pytest_without_mkl": "638 passed, 31 skipped in 54.98s (auto -> mumps_quasi_definite)",
+  "pytest_with_mkl": "643 passed, 26 skipped in 54.51s (auto -> mkl_pardiso, 26 skipped are CUDA tests on CPU-only host)",
+  "not_verified": [
+   "CUDA device tests (unchanged CUDA path; no NVIDIA GPU on local workstation)"
+  ]
+ }
+}
