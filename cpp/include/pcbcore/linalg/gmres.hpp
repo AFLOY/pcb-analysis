@@ -242,4 +242,16 @@ inline GmresResult gmres(const std::function<void(const std::complex<double>*, s
     return result;
 }
 
+// Classical Gram-Schmidt with DGKS selective reorthogonalization (CGS2),
+// parallelised across the vector length n inside a single OpenMP team.
+// Implemented in cpp/src/linalg/gmres_ortho.cpp so it compiles with pcbcore's
+// SIMD and -ffp-contract=off flags.
+void arnoldi_orthogonalize_cgs2(const std::complex<double>* V, std::int64_t count, std::int64_t n,
+                                std::complex<double>* w, std::complex<double>* h_out, double& h0_out,
+                                double& h1_out, int threads = 1);
+
+// Parallel basis combination: x[i] += sum_{k=0..count-1} y[k] * V[k*n + i].
+void combine_basis(const std::complex<double>* V, std::int64_t count, std::int64_t n,
+                   const std::complex<double>* y, std::complex<double>* x, int threads = 1);
+
 }  // namespace pcbcore::linalg

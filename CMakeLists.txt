@@ -157,6 +157,7 @@ FetchContent_MakeAvailable(pocketfft)
 
 add_library(pcbcore STATIC
   cpp/src/fft.cpp
+  cpp/src/linalg/gmres_ortho.cpp
   cpp/src/linalg/sparse_lu.cpp
   cpp/src/network/dc_network.cpp
   cpp/src/sheet/convolution_operator.cpp

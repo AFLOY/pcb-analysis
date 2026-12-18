@@ -14,6 +14,7 @@
 
 #include "arrays.hpp"
 #include "pcbcore/errors.hpp"
+#include "pcbcore/linalg/gmres.hpp"
 
 #ifdef PCB_HAVE_MUMPS
 #include "pcbcore/linalg/symmetric_ldlt.hpp"
@@ -116,7 +117,72 @@ py::array_t<Complex> solve_ldlt(SymmetricLdlt& ldlt, const py::array_t<Complex>&
 }  // namespace
 #endif
 
+namespace {
+
+using GmresComplex = std::complex<double>;
+
+py::tuple py_arnoldi_orthogonalize(const py::array_t<GmresComplex, py::array::c_style | py::array::forcecast>& basis,
+                                   const std::int64_t count,
+                                   py::array_t<GmresComplex, py::array::c_style>& w,
+                                   const int threads) {
+    if (basis.ndim() != 2 || w.ndim() != 1) {
+        throw pcbcore::InvalidInput("basis must be 2-D and w must be 1-D");
+    }
+    const auto n = static_cast<std::int64_t>(basis.shape(1));
+    if (w.shape(0) != n) {
+        throw pcbcore::InvalidInput("w length must match basis.shape[1]");
+    }
+    if (count < 0 || count > static_cast<std::int64_t>(basis.shape(0))) {
+        throw pcbcore::InvalidInput("count must lie in [0, basis.shape[0]]");
+    }
+    if (!w.writeable()) {
+        throw pcbcore::InvalidInput("w must be writeable");
+    }
+    py::array_t<GmresComplex> h_col(static_cast<py::ssize_t>(count));
+    const GmresComplex* const v_ptr = basis.data();
+    GmresComplex* const w_ptr = w.mutable_data();
+    GmresComplex* const h_ptr = h_col.mutable_data();
+    double h0 = 0.0;
+    double h1 = 0.0;
+    {
+        py::gil_scoped_release release;
+        pcbcore::linalg::arnoldi_orthogonalize_cgs2(v_ptr, count, n, w_ptr, h_ptr, h0, h1, threads);
+    }
+    return py::make_tuple(std::move(h_col), h0, h1);
+}
+
+void py_combine_basis(const py::array_t<GmresComplex, py::array::c_style | py::array::forcecast>& basis,
+                      const py::array_t<GmresComplex, py::array::c_style | py::array::forcecast>& y,
+                      py::array_t<GmresComplex, py::array::c_style>& x,
+                      const int threads) {
+    if (basis.ndim() != 2 || y.ndim() != 1 || x.ndim() != 1) {
+        throw pcbcore::InvalidInput("basis must be 2-D and y, x must be 1-D");
+    }
+    const auto count = static_cast<std::int64_t>(y.shape(0));
+    const auto n = static_cast<std::int64_t>(basis.shape(1));
+    if (count > static_cast<std::int64_t>(basis.shape(0)) || x.shape(0) != n) {
+        throw pcbcore::InvalidInput("basis, y and x shapes do not match");
+    }
+    if (!x.writeable()) {
+        throw pcbcore::InvalidInput("x must be writeable");
+    }
+    const GmresComplex* const v_ptr = basis.data();
+    const GmresComplex* const y_ptr = y.data();
+    GmresComplex* const x_ptr = x.mutable_data();
+    {
+        py::gil_scoped_release release;
+        pcbcore::linalg::combine_basis(v_ptr, count, n, y_ptr, x_ptr, threads);
+    }
+}
+
+}  // namespace
+
 void register_linalg(py::module_& m) {
+    m.def("arnoldi_orthogonalize", &py_arnoldi_orthogonalize, py::arg("basis"), py::arg("count"), py::arg("w"),
+          py::arg("threads") = 1,
+          "Orthogonalize w in-place against basis[:count] via parallel DGKS CGS2, returning (h_col, h0, h1).");
+    m.def("combine_basis", &py_combine_basis, py::arg("basis"), py::arg("y"), py::arg("x"), py::arg("threads") = 1,
+          "Accumulate x += y @ basis[:len(y)] in parallel.");
 #ifdef PCB_HAVE_MUMPS
     m.attr("mumps_version") = pcbcore::linalg::mumps_version();
     py::class_<SymmetricLdlt>(m, "SymmetricLdlt",
