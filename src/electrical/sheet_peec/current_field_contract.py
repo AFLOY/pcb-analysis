@@ -799,7 +799,8 @@ def solver_path(mesh: SheetMesh, settings: Mapping[str, Any]) -> tuple[str | Non
         path = "scipy"
         _warn_once("scipy", "the C++ core is not built: pcb-analysis runs its NumPy/SciPy paths (slower)")
     else:
-        path = ("mumps+" if factorization == "mumps_quasi_definite" else "superlu+") + preconditioner
+        prefix = {"mkl_pardiso": "mkl_pardiso+", "mumps_quasi_definite": "mumps+"}.get(factorization, "superlu+")
+        path = prefix + preconditioner
     if preconditioner == "block":
         warnings.warn(
             f"no MUMPS and {int(mesh.branch_count) + int(mesh.node_count)} unknowns (from "
@@ -1004,7 +1005,7 @@ def _solve_conductor(
         ]
     else:
         near_factorization = resolve_near_factorization(str(settings.get("near_factorization", "auto")))
-        factor_threads = resolve_near_factor_threads(settings.get("near_factor_threads"))
+        factor_threads = resolve_near_factor_threads(settings.get("near_factor_threads"), near_factorization)
         backend_metrics = {
             "backend": "sheet_peec",
             "resolved_backend": "numpy-scipy-sheet-peec",

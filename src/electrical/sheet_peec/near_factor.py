@@ -30,7 +30,7 @@ import scipy.sparse as sp
 from electrical import backend as _backend
 from electrical.threads import thread_budget
 
-NEAR_FACTORIZATIONS_CPU = ("auto", "superlu", "mumps_quasi_definite")
+NEAR_FACTORIZATIONS_CPU = ("auto", "superlu", "mumps_quasi_definite", "mkl_pardiso")
 
 # MUMPS's CNTL(1).  Without threshold pivoting (0) the quasi-definite factors
 # solved the strip pair's near matrix only to 1e-2; 0.01 gave 4e-10 with 13 %
@@ -69,9 +69,18 @@ MUMPS_CONTROLS = {12: 1, 48: 0}
 MUMPS_DEFAULT_THREADS = 1
 
 
-def resolve_near_factor_threads(value: Any) -> int:
-    """``near_factor_threads``: an integer, or ``"budget"`` for the process's thread budget."""
+def resolve_near_factor_threads(value: Any, factorization: str = "mumps_quasi_definite") -> int:
+    """``near_factor_threads``: an integer, ``"budget"``, or ``None`` (backend default).
+
+    MUMPS defaults to 1 (bit-reproducible across budgets); oneMKL PARDISO
+    defaults to ``min(thread_budget(), 32)`` because its triangular solve
+    scales smoothly up to 32 threads without cross-NUMA degradation.
+    """
     if value is None:
+        if factorization == "mkl_pardiso":
+            from .mkl_pardiso import MKL_PARDISO_MAX_DEFAULT_THREADS
+
+            return max(1, min(thread_budget(), MKL_PARDISO_MAX_DEFAULT_THREADS))
         return MUMPS_DEFAULT_THREADS
     if value == "budget":
         return thread_budget()
@@ -85,14 +94,18 @@ def resolve_near_factor_threads(value: Any) -> int:
 # preconditioner: at 1e-8 (cuDSS's, which does not pivot) the strip pair at
 # 0.2 mm and 30 MHz took 384 GMRES iterations, at 1e-12 306 and at 1e-16 299
 # (SuperLU's count).
-NEAR_REGULARIZATION = {"superlu": 0.0, "mumps_quasi_definite": 1e-12}
+NEAR_REGULARIZATION = {"superlu": 0.0, "mumps_quasi_definite": 1e-12, "mkl_pardiso": 1e-12}
 
 
 def resolve_near_factorization(name: str) -> str:
-    """``auto``: MUMPS where the C++ core links it, SuperLU otherwise."""
+    """``auto``: oneMKL PARDISO where available, else MUMPS, else SuperLU."""
     if name not in NEAR_FACTORIZATIONS_CPU:
         raise ValueError(f"near_factorization must be one of {NEAR_FACTORIZATIONS_CPU}")
     if name == "auto":
+        from .mkl_pardiso import mkl_pardiso_available
+
+        if mkl_pardiso_available():
+            return "mkl_pardiso"
         return "mumps_quasi_definite" if mumps_available() else "superlu"
     return name
 
@@ -143,7 +156,10 @@ def _pattern_key(upper: sp.csr_matrix) -> bytes:
 
 def clear_near_factor_cache() -> None:
     """Drop the kept analyses (and the factors they hold)."""
+    from .mkl_pardiso import clear_mkl_analysis_cache
+
     _ANALYSES.clear()
+    clear_mkl_analysis_cache()
 
 
 class MumpsQuasiDefiniteNear:

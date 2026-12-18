@@ -420,6 +420,7 @@ def solve_port_impedance_problem(
         "near_tiles": None if settings.get("near_tiles") is None else int(settings["near_tiles"]),
         "backend": backend,
         "device_id": int(settings.get("device_id", 0)),
+        "near_factorization": str(settings.get("near_factorization", "auto")),
         "near_factor_threads": settings.get("near_factor_threads"),
     }
 

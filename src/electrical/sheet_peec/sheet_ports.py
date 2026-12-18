@@ -175,6 +175,7 @@ def solve_port_impedance(
     initial: SheetPortImpedance | None = None,
     backend: str = "cpu",
     device_id: int = 0,
+    near_factorization: str = "auto",
     near_factor_threads: int | str | None = None,
 ) -> SheetPortImpedance:
     """The impedance matrix between the ports ``references`` names (port -> its reference pad).
@@ -224,7 +225,8 @@ def solve_port_impedance(
         solutions = solve_sheet_cases(
             mesh, operator, [excitation(port) for port in ports], frequency_hz=frequency_hz, tolerance=tolerance,
             max_iterations=max_iterations, restart=restart, preconditioner=preconditioner, near_tiles=near_tiles,
-            keep_terminal_components=True, initial=starts, near_factor_threads=near_factor_threads,
+            keep_terminal_components=True, initial=starts,
+            near_factorization=near_factorization, near_factor_threads=near_factor_threads,
         )
     elif backend == "cuda":
         from .sheet_cuda import solve_sheet_cases_cuda

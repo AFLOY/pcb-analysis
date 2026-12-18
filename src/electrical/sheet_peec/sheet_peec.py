@@ -867,9 +867,16 @@ def solve_sheet_cases(
         raise ValueError(
             "near_factorization='mumps_quasi_definite' needs the C++ core built with -DPCB_NATIVE_MUMPS=ON"
         )
+    if near_factorization == "mkl_pardiso":
+        from .mkl_pardiso import mkl_pardiso_available
+
+        if not mkl_pardiso_available():
+            raise ValueError(
+                "near_factorization='mkl_pardiso' needs Intel oneMKL (libmkl_rt) on the library path or MKLROOT"
+            )
     if near_regularization is None:
         near_regularization = NEAR_REGULARIZATION[near_factorization]
-    factor_threads = resolve_near_factor_threads(near_factor_threads)
+    factor_threads = resolve_near_factor_threads(near_factor_threads, near_factorization)
     if preconditioner not in ("auto", "near", "block", "diagonal"):
         raise ValueError("preconditioner must be 'auto', 'near', 'block' or 'diagonal'")
     if getattr(mesh, "strands", None) is not None:
@@ -1901,6 +1908,14 @@ def _build_preconditioner(
     MUMPS factor hands its analysis back for the mesh's next frequency).
     """
 
+    if kind == "near" and hasattr(operator, "near_inductance") and near_factorization == "mkl_pardiso":
+        from .mkl_pardiso import MklPardisoQuasiDefiniteNear
+
+        impedance = _near_impedance(mesh, operator, omega, resistance, active_branches)
+        factor = MklPardisoQuasiDefiniteNear(impedance, reduced, near_regularization, threads=near_factor_threads)
+        if closers is not None:
+            closers.append(factor.close)
+        return factor.solve
     if kind == "near" and hasattr(operator, "near_inductance") and near_factorization == "mumps_quasi_definite":
         impedance = _near_impedance(mesh, operator, omega, resistance, active_branches)
         factor = MumpsQuasiDefiniteNear(impedance, reduced, near_regularization, threads=near_factor_threads)
