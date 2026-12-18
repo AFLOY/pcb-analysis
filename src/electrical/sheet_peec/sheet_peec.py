@@ -1099,9 +1099,30 @@ def _solve_ac(
 
     def impedance(currents: np.ndarray) -> np.ndarray:
         """Apply ``Z = R + j omega L`` to a vector of branch currents."""
-        flux = _flux(currents.real).astype(np.complex128)
-        if np.iscomplexobj(currents):
-            flux = flux + 1j * _flux(currents.imag)
+        if np.iscomplexobj(currents) and hasattr(operator, "apply_many"):
+            grids = []
+            parts = (currents.real, currents.imag)
+            for part in parts:
+                full_currents = np.zeros(mesh.branch_count, dtype=np.float64)
+                full_currents[active_branches] = part
+                grid_x, grid_y = mesh.scatter(full_currents)
+                grids.append((grid_x, grid_y, mesh.scatter_vertical(full_currents) if has_vertical else None))
+            applied = operator.apply_many(grids)
+            fluxes = []
+            for part, result in zip(parts, applied):
+                fl = mesh.gather(result[0], result[1])
+                if len(result) == 3:
+                    mesh.gather_vertical(result[2], fl)
+                if correction is not None:
+                    full_currents = np.zeros(mesh.branch_count, dtype=np.float64)
+                    full_currents[active_branches] = part
+                    fl += correction @ full_currents
+                fluxes.append(fl[active_branches])
+            flux = fluxes[0].astype(np.complex128) + 1j * fluxes[1]
+        else:
+            flux = _flux(currents.real).astype(np.complex128)
+            if np.iscomplexobj(currents):
+                flux = flux + 1j * _flux(currents.imag)
         local = active_resistance * currents
         if coupling is not None:
             local = local + coupling @ currents
@@ -1218,28 +1239,43 @@ def _solve_ac(
             # preconditioner: the preconditioned operator is still M^-1 A, so
             # the iterations are the same, and its restart test is on the
             # weighted residual (_residual_weights).
-            system = spla.LinearOperator(
-                (size, size), matvec=lambda vector: weights * saddle(vector), dtype=np.complex128
-            )
-            preconditioner = spla.LinearOperator(
-                (size, size), matvec=lambda vector: precondition(vector / weights), dtype=np.complex128
-            )
-            counter = {"iterations": 0}
+            core = _backend.core()
+            linalg = getattr(core, "linalg", None) if core is not None else None
+            if linalg is not None and hasattr(linalg, "arnoldi_orthogonalize"):
+                result, info, iterations = _gmres_restarted(
+                    lambda vector: weights * saddle(vector),
+                    lambda vector: precondition(vector / weights),
+                    weights * right_hand_side,
+                    tolerance,
+                    restart,
+                    max_iterations,
+                    x0=x0,
+                    threads=thread_budget(),
+                )
+            else:
+                system = spla.LinearOperator(
+                    (size, size), matvec=lambda vector: weights * saddle(vector), dtype=np.complex128
+                )
+                preconditioner = spla.LinearOperator(
+                    (size, size), matvec=lambda vector: precondition(vector / weights), dtype=np.complex128
+                )
+                counter = {"iterations": 0}
 
-            def count(_value: np.ndarray) -> None:
-                counter["iterations"] += 1
+                def count(_value: np.ndarray) -> None:
+                    counter["iterations"] += 1
 
-            result, info = spla.gmres(
-                system,
-                weights * right_hand_side,
-                x0=x0,
-                M=preconditioner,
-                rtol=tolerance,
-                restart=restart,
-                maxiter=max_iterations,
-                callback=count,
-                callback_type="pr_norm",
-            )
+                result, info = spla.gmres(
+                    system,
+                    weights * right_hand_side,
+                    x0=x0,
+                    M=preconditioner,
+                    rtol=tolerance,
+                    restart=restart,
+                    maxiter=max_iterations,
+                    callback=count,
+                    callback_type="pr_norm",
+                )
+                iterations = counter["iterations"]
             current = np.zeros(mesh.branch_count, dtype=np.complex128)
             current[active_branches] = result[:branches]
             voltage = np.zeros(mesh.node_count, dtype=np.complex128)
@@ -1252,7 +1288,7 @@ def _solve_ac(
                 node_voltage=voltage,
                 branch_current=current,
                 frequency_hz=frequency_hz,
-                iterations=counter["iterations"],
+                iterations=iterations,
                 residual=residual,
                 converged=info == 0 and residual < 1e-6,
                 grounded_node=grounded,
@@ -1313,6 +1349,124 @@ def _solve_ac(
             pool.shutdown()
 
 
+
+
+def _gmres_restarted(
+    matvec: Callable[[np.ndarray], np.ndarray],
+    psolve: Callable[[np.ndarray], np.ndarray],
+    right_hand_side: np.ndarray,
+    rtol: float,
+    restart: int,
+    maxiter: int,
+    x0: np.ndarray | None = None,
+    threads: int = 1,
+) -> tuple[np.ndarray, int, int]:
+    """Restarted left-preconditioned GMRES using OpenMP-parallel DGKS CGS2 Arnoldi."""
+    core = _backend.core()
+    linalg = getattr(core, "linalg", None) if core is not None else None
+    native_ortho = getattr(linalg, "arnoldi_orthogonalize", None)
+    native_combine = getattr(linalg, "combine_basis", None)
+
+    b = np.ascontiguousarray(right_hand_side, dtype=np.complex128)
+    size = int(b.shape[0])
+    eps = np.finfo(np.complex128).eps
+    restart = min(int(restart), size)
+    lartg = get_lapack_funcs("lartg", dtype=np.complex128)
+    x = np.zeros(size, dtype=np.complex128) if x0 is None else np.array(x0, dtype=np.complex128, copy=True)
+    bnrm2 = float(np.linalg.norm(b))
+    atol = max(0.0, float(rtol) * bnrm2)
+    if bnrm2 == 0.0:
+        x.fill(0.0)
+        return x, 0, 0
+    r = b - matvec(x) if np.any(x) else b.copy()
+    rnorm = float(np.linalg.norm(r))
+    if rnorm <= atol:
+        return x, 0, 0
+
+    mb = psolve(b)
+    ptol_max_factor = 1.0
+    ptol = float(np.linalg.norm(mb)) * min(1.0, atol / bnrm2)
+    presid = 0.0
+    iterations = 0
+    v = np.empty((restart + 1, size), dtype=np.complex128)
+    h = np.zeros((restart, restart + 1), dtype=np.complex128)
+    givens = np.zeros((restart, 2), dtype=np.complex128)
+    rhs = np.zeros(restart + 1, dtype=np.complex128)
+
+    for _ in range(int(maxiter)):
+        h.fill(0.0)
+        givens.fill(0.0)
+        rhs.fill(0.0)
+        v[0, :] = psolve(r)
+        norm = float(np.linalg.norm(v[0, :]))
+        if norm == 0.0:
+            break
+        v[0, :] *= 1.0 / norm
+        rhs[0] = norm
+        last = 0
+        breakdown = False
+        for col in range(restart):
+            w = np.ascontiguousarray(psolve(matvec(v[col, :])), dtype=np.complex128)
+            if native_ortho is not None:
+                h_col, h0, h1 = native_ortho(v, col + 1, w, int(threads))
+                h[col, : col + 1] = h_col
+            else:
+                h0 = float(np.linalg.norm(w))
+                for k in range(col + 1):
+                    tmp = np.vdot(v[k, :], w)
+                    h[col, k] = tmp
+                    w -= tmp * v[k, :]
+                h1 = float(np.linalg.norm(w))
+            h[col, col + 1] = h1
+            if h1 <= eps * h0:
+                h[col, col + 1] = 0.0
+                v[col + 1, :] = w
+                breakdown = True
+            else:
+                np.multiply(w, 1.0 / h1, out=v[col + 1, :])
+            for k in range(col):
+                c, s_ = givens[k, 0], givens[k, 1]
+                n0, n1 = h[col, k], h[col, k + 1]
+                h[col, k] = c * n0 + s_ * n1
+                h[col, k + 1] = -s_.conjugate() * n0 + c * n1
+            c, s_, mag = lartg(h[col, col], h[col, col + 1])
+            givens[col, 0] = c
+            givens[col, 1] = s_
+            h[col, col] = mag
+            h[col, col + 1] = 0.0
+            nxt = -np.conjugate(s_) * rhs[col]
+            rhs[col] = c * rhs[col]
+            rhs[col + 1] = nxt
+            presid = float(np.abs(nxt))
+            iterations += 1
+            last = col
+            if presid <= ptol or breakdown:
+                break
+        col = last
+        if h[col, col] == 0.0:
+            rhs[col] = 0.0
+        y = np.array(rhs[: col + 1], dtype=np.complex128, copy=True)
+        for k in range(col, 0, -1):
+            if y[k] != 0.0:
+                y[k] /= h[k, k]
+                y[:k] -= y[k] * h[k, :k]
+        if y[0] != 0.0:
+            y[0] /= h[0, 0]
+        if native_combine is not None:
+            native_combine(v, y, x, int(threads))
+        else:
+            x += y @ v[: col + 1, :]
+        r = b - matvec(x)
+        rnorm = float(np.linalg.norm(r))
+        if rnorm <= atol or breakdown:
+            break
+        if presid <= ptol:
+            ptol_max_factor = max(eps, 0.25 * ptol_max_factor)
+        else:
+            ptol_max_factor = min(1.0, 1.5 * ptol_max_factor)
+        ptol = presid * min(ptol_max_factor, atol / rnorm)
+    info = 0 if rnorm <= atol else int(maxiter)
+    return x, info, iterations
 
 
 def _gmres_lockstep(
@@ -1423,22 +1577,31 @@ def _lockstep_cycles(
             block = np.stack([v[j][col, :] for j in running], axis=1)
             w_block = psolve(matvec(block))
 
+            core = _backend.core()
+            linalg = getattr(core, "linalg", None) if core is not None else None
+            native_ortho = getattr(linalg, "arnoldi_orthogonalize", None)
+            ortho_threads = thread_budget()
+
             def orthogonalize(position: int, j: int, col: int = col, w_block: np.ndarray = w_block) -> bool:
                 """One Arnoldi step of column ``j``; True while its inner loop goes on."""
-                w = np.array(w_block[:, position])
-                h0 = np.linalg.norm(w)
-                for k in range(col + 1):
-                    tmp = np.vdot(v[j][k, :], w)
-                    h[j][col, k] = tmp
-                    w -= tmp * v[j][k, :]
-                h1 = np.linalg.norm(w)
+                w = np.ascontiguousarray(w_block[:, position], dtype=dtype)
+                if native_ortho is not None and dtype == np.complex128:
+                    h_col, h0, h1 = native_ortho(v[j], col + 1, w, int(ortho_threads))
+                    h[j][col, : col + 1] = h_col
+                else:
+                    h0 = np.linalg.norm(w)
+                    for k in range(col + 1):
+                        tmp = np.vdot(v[j][k, :], w)
+                        h[j][col, k] = tmp
+                        w -= tmp * v[j][k, :]
+                    h1 = np.linalg.norm(w)
                 h[j][col, col + 1] = h1
-                v[j][col + 1, :] = w[:]
                 if h1 <= eps * h0:
                     h[j][col, col + 1] = 0
+                    v[j][col + 1, :] = w
                     breakdown[j] = True
                 else:
-                    v[j][col + 1, :] *= 1 / h1
+                    np.multiply(w, 1 / h1, out=v[j][col + 1, :])
                 for k in range(col):
                     c, s_ = givens[j][k, 0], givens[j][k, 1]
                     n0, n1 = h[j][col, [k, k + 1]]
@@ -1453,14 +1616,20 @@ def _lockstep_cycles(
                 last[j] = col
                 return not (presid[j] <= ptol[j] or breakdown[j])
 
-            # The columns' Krylov bases are independent and NumPy's vector
-            # kernels release the GIL, so their Gram-Schmidt steps run side by
-            # side; each is the same arithmetic as alone.
-            if pool is not None and len(running) > 1:
+            # When the C++ OpenMP orthogonaliser is available, run columns one
+            # after another so each uses the full OpenMP team without nesting
+            # inside the Python thread pool; otherwise fan out across the pool.
+            if native_ortho is not None and dtype == np.complex128:
+                going = [orthogonalize(position, j) for position, j in enumerate(running)]
+            elif pool is not None and len(running) > 1:
                 going = list(pool.map(orthogonalize, range(len(running)), running))
             else:
                 going = [orthogonalize(position, j) for position, j in enumerate(running)]
             running = [j for j, keep_going in zip(running, going) if keep_going]
+        core = _backend.core()
+        linalg = getattr(core, "linalg", None) if core is not None else None
+        native_combine = getattr(linalg, "combine_basis", None)
+        combine_threads = thread_budget()
         for j in cycle:
             col = last[j]
             if h[j][col, col] == 0:
@@ -1474,7 +1643,12 @@ def _lockstep_cycles(
                     y[:k] -= tmp * h[j][k, :k]
             if y[0] != 0:
                 y[0] /= h[j][0, 0]
-            x[:, j] += y @ v[j][: col + 1, :]
+            if native_combine is not None and dtype == np.complex128:
+                x_col = np.ascontiguousarray(x[:, j], dtype=np.complex128)
+                native_combine(v[j], y, x_col, int(combine_threads))
+                x[:, j] = x_col
+            else:
+                x[:, j] += y @ v[j][: col + 1, :]
         residual_block = right_hand_sides[:, cycle] - matvec(x[:, cycle])
         for position, j in enumerate(cycle):
             r[:, j] = residual_block[:, position]
