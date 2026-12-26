@@ -1844,14 +1844,43 @@ def _conductor_of_layer(name: str) -> str:
 
 
 # The share of its coupling to the next cells a branch keeps in the near
-# preconditioner.  Whole (1.0), the near inductance is not a definite matrix:
-# cut one cell away, what is left of a sheet's couplings outweighs the self
-# terms in currents that alternate from cell to cell, and where the
-# resistance does not cover that (a wide pour, fine cells, tens of MHz) GMRES
-# stalls.  0.5 to 0.7 give the same iterations to within a few, 0.6 is the
-# middle (docs/SHEET_NEAR_COUPLING_RESULTS.json).  The operator, and with it
-# the solution, does not depend on it.
+# preconditioner where the reactance rules.  Whole, the near inductance is not
+# a definite matrix: cut one cell away, what is left of a sheet's couplings
+# outweighs the self terms in currents that alternate from cell to cell, and
+# where the resistance does not cover that (wide pours, tens of MHz) GMRES
+# stalls.  Iterations change little from 0.5 to 0.7; 0.6 is the middle, and is
+# definite on every mesh looked at but one with edge strands, which converges
+# all the same (docs/SHEET_NEAR_COUPLING_RESULTS.json).  The operator, and
+# with it the solution, does not depend on it.
 NEAR_COUPLING_SCALE = 0.6
+
+# The reactance of a cell over its resistance from which the couplings are
+# scaled.  Below, the resistance covers the negative directions and the whole
+# couplings are the closer matrix: a 0.1 mm plane at 800 kHz (a ratio of 0.25)
+# took 62 iterations with them and 80 with them scaled.  The two cross between
+# 1 and 2.
+NEAR_COUPLING_REACTANCE = 2.0
+
+
+def _near_coupling_scale(
+    mesh: SheetMesh, operator: Any, omega: float, resistance: np.ndarray, active_branches: np.ndarray,
+    conductors: np.ndarray, places: np.ndarray,
+) -> float:
+    """``NEAR_COUPLING_SCALE`` where a typical cell's ``omega L`` is above ``NEAR_COUPLING_REACTANCE`` times its ``R``, else 1.
+
+    ``R`` is the cell's, its filaments and strands in parallel (``conductors``
+    and ``places`` number the branches' copper layers and cells): the currents
+    the scaling is for run through all of them alike.
+    """
+
+    inductance = _inline_self_inductance(mesh, operator)
+    planar = np.flatnonzero(np.asarray(active_branches) & (conductors >= 0))
+    if inductance.size == 0 or planar.size == 0:
+        return 1.0
+    _, cell = np.unique(conductors[planar] * (int(places.max()) + 1) + places[planar], return_inverse=True)
+    conductance = np.bincount(cell, weights=1.0 / np.real(resistance[planar]))
+    ratio = omega * float(np.median(inductance)) * float(np.median(conductance))
+    return NEAR_COUPLING_SCALE if ratio > NEAR_COUPLING_REACTANCE else 1.0
 
 
 def _near_impedance(
@@ -1870,8 +1899,8 @@ def _near_impedance(
     the preconditioner from 195 s to 43 s (the solve from 264 s to 73 s),
     the loop inductance unchanged to 1e-6 of itself.
 
-    Of the couplings kept, those to another cell are scaled by
-    ``NEAR_COUPLING_SCALE``.  Those within a cell -- a cut layer's filaments,
+    Of the couplings kept, those to another cell are scaled where the
+    reactance rules (:func:`_near_coupling_scale`).  Those within a cell -- a cut layer's filaments,
     a cut branch's strands, a hole's barrels -- stay whole: they are as strong
     as the self terms, and scaled with the rest a strip pair of cut layers
     took 168 iterations instead of 25.
@@ -1906,7 +1935,8 @@ def _near_impedance(
     same = layer[near.row] == layer[near.col]
     row, col = near.row[same], near.col[same]
     place = _branch_places(mesh)
-    kept = np.where(place[row] == place[col], near.data[same], NEAR_COUPLING_SCALE * near.data[same])
+    scale = _near_coupling_scale(mesh, operator, omega, resistance, active_branches, layer, place)
+    kept = np.where(place[row] == place[col], near.data[same], scale * near.data[same])
     near = sp.csr_matrix((kept, (row, col)), shape=near.shape)
     active_index = np.flatnonzero(active_branches)
     near = near[active_index][:, active_index]
