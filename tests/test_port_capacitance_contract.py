@@ -13,6 +13,7 @@ from electrical.sheet_peec import (
     BoardDielectric,
     PortCapacitanceResult,
     PortImpedanceProblem,
+    SheetInductanceOperator,
     SheetLayer,
     SheetMesh,
     SheetStackup,
@@ -20,6 +21,8 @@ from electrical.sheet_peec import (
     solve_port_capacitance_problem,
     solve_port_impedance_problem,
 )
+
+from electrical.sheet_peec.sheet_capacitance import ChargeCells
 
 PITCH_MM, COPPER_MM, GAP_MM, RHO = 0.2, 0.035, 0.2, 1.724e-8
 ROWS, COLUMNS = 16, 24
@@ -72,11 +75,13 @@ def test_the_contract_gives_the_matrix_of_the_same_copper_built_by_hand() -> Non
         occupancy[0, rows, 2:22] = True
     mesh = SheetMesh((ROWS, COLUMNS), PITCH_MM * 1e-3, stackup, occupancy)
     slab = BoardDielectric.between_outer_copper(stackup, 4.3, 0.02)
-    direct = capacitance_matrix(mesh, slab, extrapolate=True)
+    direct = capacitance_matrix(mesh, slab, extrapolate=True, tolerance=1e-5)
     np.testing.assert_allclose(result.capacitance.c_f, direct.c_f, rtol=1e-9)
     np.testing.assert_allclose(result.capacitance.loss_f, direct.loss_f, rtol=1e-9)
     plain = solve_port_capacitance_problem(_problem(), {"capacitance_extrapolate": False})
-    np.testing.assert_allclose(plain.capacitance.c_f, capacitance_matrix(mesh, slab).c_f, rtol=1e-9)
+    np.testing.assert_allclose(plain.capacitance.c_f, capacitance_matrix(mesh, slab, tolerance=1e-5).c_f, rtol=1e-9)
+    # the tolerance is the residual's; the matrix is second order in it
+    np.testing.assert_allclose(direct.c_f, capacitance_matrix(mesh, slab, extrapolate=True, tolerance=1e-10).c_f, rtol=1e-6)
     between = result.between_conductors()
     assert between.names == ("SW", "SENSE", "GND")
     np.testing.assert_allclose(between.c_f, direct.named(("SW", "floating", "SENSE", "GND")).floating(["floating"]).isolated().c_f, rtol=1e-9)
@@ -138,8 +143,127 @@ def test_a_small_branch_can_be_left_out_and_a_branch_has_to_be_a_capacitance() -
     kept = result.parts(prefix="X", minimum_f=1.01 * coupling)
     assert [p.name for p in kept] == ["X:SW|GND", "X:SENSE|GND"]
     assert DielectricCapacitance(1e-12, 2e-14).impedance(1e9) == pytest.approx(1.0 / complex(2e-5, 1e-3))
-    with pytest.raises(ValueError, match="positive"):
+    with pytest.raises(ValueError, match="not zero"):
         DielectricCapacitance(0.0)
+
+
+def _with_charge_in_the_solve(frequency_hz: float) -> tuple[tuple[str, ...], np.ndarray]:
+    """The admittance between the pads of ``_problem()`` with the charge an unknown of the AC solve, dense:
+    ``Z I = A V``, ``A^T I + j omega C V = I_src``, on one sheet per foil.  What dividing the capacitance approximates."""
+    stackup = SheetStackup((SheetLayer("F.Cu", (GAP_MM + COPPER_MM) * 1e-3, COPPER_MM * 1e-3, RHO), SheetLayer("B.Cu", 0.0, COPPER_MM * 1e-3, RHO)))
+    occupancy = np.zeros((2, ROWS, COLUMNS), dtype=bool)
+    occupancy[1] = True
+    for rows in TRACES.values():
+        occupancy[0, rows, 2:22] = True
+    mesh = SheetMesh((ROWS, COLUMNS), PITCH_MM * 1e-3, stackup, occupancy)
+    operator = SheetInductanceOperator(mesh.shape, mesh.pitch_m, stackup)
+    inductance = np.stack([mesh.gather(*operator.apply(*mesh.scatter(unit))).real for unit in np.eye(mesh.branch_count)], axis=1)
+    slab = BoardDielectric.between_outer_copper(stackup, **{"relative_permittivity": 4.3, "loss_tangent": 0.0})
+    cells = np.eye(mesh.node_count)
+    capacitance = np.column_stack([
+        capacitance_matrix(mesh, slab, potentials=cells[:, k : k + 160], tolerance=1e-8, keep_charge=True).charge
+        for k in range(0, mesh.node_count, 160)])
+    places = ChargeCells.of_mesh(mesh)
+    at_nodes = np.zeros((mesh.node_count, mesh.node_count))
+    np.add.at(at_nodes, places.node, capacitance)
+    omega = 2.0 * math.pi * frequency_hz
+    incidence = mesh.incidence().toarray()
+    # the impedance solve leaves copper without a pad out: here too the island is one potential and carries no eddy current
+    island = np.abs(incidence[:, [mesh.node_index[(0, r, c)] for r in TRACES["island"] for c in range(2, 22)]]).sum(axis=1) > 0
+    inductance[island] = inductance[:, island] = 0.0
+    admittance = incidence.T @ np.linalg.solve(np.diag(mesh.resistances()) + 1j * omega * inductance, incidence)
+    names, spread = [], []
+    for pad in _problem()["pads"]:
+        names.append(pad["name"])
+        column = np.zeros(mesh.node_count)
+        column[[mesh.node_index[(0 if c["layer"] == "F.Cu" else 1, c["y"], c["x"])] for c in pad["cells"]]] = 1.0 / len(pad["cells"])
+        spread.append(column)
+    spread = np.stack(spread, axis=1)
+    # driven from pad to pad: the board stands free, and what enters it leaves it
+    drive = spread[:, 1:] - spread[:, :1]
+    between = np.linalg.inv(drive.T @ np.linalg.solve(admittance + 1j * omega * at_nodes, drive))
+    to_pads = np.vstack([-np.ones(len(names) - 1), np.eye(len(names) - 1)])
+    return tuple(names), to_pads @ between @ to_pads.T
+
+
+def _loaded(admittance: np.ndarray, into: int, out: int, loads=()) -> complex:
+    """The impedance seen between two pads with further admittances across others."""
+    y = admittance.copy()
+    for a, b, load in loads:
+        y[[a, b], [a, b]] += load
+        y[[a, b], [b, a]] -= load
+    kept = [k for k in range(len(y)) if k != out]
+    drive = np.zeros(len(kept))
+    drive[kept.index(into)] = 1.0
+    return np.linalg.solve(y[np.ix_(kept, kept)], drive)[kept.index(into)]
+
+
+def test_divided_between_the_pads_it_follows_a_solve_with_the_charge_in_it() -> None:
+    # 800 MHz on 4.4 mm of trace: the loop over its shorted far end sees the capacitance at a few parts in a thousand
+    f = 800e6
+    problem = _problem(frequencies_hz=[30e6, f], dielectric={"relative_permittivity": 4.3})
+    copper = solve_port_impedance_problem(problem, {"maximum_filaments": 1, "edge_strands": False}, keep_solutions=True)
+    settings = {"capacitance_extrapolate": False}
+    lumped = solve_port_capacitance_problem(problem, settings)
+    divided = solve_port_capacitance_problem(problem, settings, impedance=copper)
+    assert divided.metrics["divided_between_pads_at_hz"] == f and lumped.pads is None
+    np.testing.assert_allclose(divided.capacitance.c_f, lumped.capacitance.c_f, rtol=1e-5)           # the conductors' matrix is one
+    assert np.linalg.eigvalsh(divided.pads.c_f).min() > 0.0
+    with pytest.raises(ValueError, match="not divided"):
+        lumped.between_pads()
+
+    names, whole = _with_charge_in_the_solve(f)
+    near, back, far, end = (names.index(n) for n in ("SW.near", "GND.near", "SW.far", "GND.far"))
+
+    def seen(parts, shorted: bool) -> complex:
+        loads = [Part("load", "SW.far", "GND.far", SeriesRLC(1e-6))] if shorted else []
+        sense = Part("R", "SENSE.near", "GND.near", SeriesRLC(1e3))
+        solved = BoardNetwork(copper.impedances, [*parts, *loads, sense], ground="GND.near",
+                              current_sources=[CurrentSource("I", "GND.near", "SW.near", {f: 1.0})]).solve(f)
+        return solved.pad_voltage_v["SW.near"]
+
+    sense = (names.index("SENSE.near"), back, 1e-3)
+    for shorted, loads in ((True, [(far, end, 1e6), sense]), (False, [sense])):
+        reference = _loaded(whole, near, back, loads)
+        error = [abs(seen(result.parts(), shorted) / reference - 1.0) for result in (lumped, divided)]
+        # what is left is second order in the capacitance for the loop; open, the series inductance it charges through
+        assert error[1] < (0.01 if shorted else 0.3) * error[0], (shorted, error)
+        assert error[1] < 3e-3
+
+
+def test_the_division_on_the_mesh_the_impedance_is_usually_solved_on() -> None:
+    # skin filaments or face sheets, edge strands, a via, a region: the names have to find their copper again
+    problem = _problem(
+        frequencies_hz=[1e6, 30e6],
+        vertical_connections=[{"name": "v", "cell": {"x": 20, "y": 12}, "segments": [
+            {"upper_layer": "F.Cu", "lower_layer": "B.Cu", "resistance_ohm": 1e-3, "length_mm": GAP_MM}]}])
+    problem["ports"] = [{"pad": "SW.near", "reference": "SW.far"}, {"pad": "GND.near", "reference": "GND.far"},
+                        {"pad": "SENSE.near", "reference": "GND.far"}]
+    copper = solve_port_impedance_problem(problem, keep_solutions=True)
+    assert len(copper.meshes[-1].stackup) > 2
+    alone = solve_port_capacitance_problem(problem)
+    result = solve_port_capacitance_problem(problem, impedance=copper)
+    assert result.conductors == alone.conductors
+    assert result.pads.names == ("SW.near", "GND.near", "SENSE.near", "SW.far", "GND.far", "floating:floating")
+    np.testing.assert_allclose(result.capacitance.c_f, alone.capacitance.c_f, rtol=1e-5)
+    np.testing.assert_allclose(result.capacitance.loss_f, alone.capacitance.loss_f, atol=1e-6 * alone.capacitance.loss_f.max())
+    matrix = result.between_pads()
+    np.testing.assert_allclose(matrix.c_f.sum(axis=1), 0.0, atol=1e-9 * np.abs(matrix.c_f).max())
+    assert np.linalg.eigvalsh(matrix.c_f).min() > -1e-9 * np.abs(matrix.c_f).max()
+    again = PortCapacitanceResult.from_mapping(json.loads(json.dumps(result.to_mapping())))
+    assert again.parts() == result.parts() and len(result.parts()) == 10
+
+
+def test_what_the_division_refuses() -> None:
+    problem = _problem()
+    settings = {"maximum_filaments": 1, "edge_strands": False}
+    with pytest.raises(ValueError, match="keep_solutions"):
+        solve_port_capacitance_problem(problem, impedance=solve_port_impedance_problem(problem, settings))
+    copper = solve_port_impedance_problem(problem, settings, keep_solutions=True)
+    other = _problem()
+    other["ports"] = other["ports"][:2]
+    with pytest.raises(ValueError, match="not of this problem's ports"):
+        solve_port_capacitance_problem(other, impedance=copper)
 
 
 def test_vias_regions_and_an_explicit_slab() -> None:

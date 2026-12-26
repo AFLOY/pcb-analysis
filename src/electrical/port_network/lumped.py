@@ -8,6 +8,7 @@ capacitance is a resistor or an inductor.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 
@@ -34,15 +35,18 @@ class DielectricCapacitance:
     ``loss_f`` over ``capacitance_f`` is the loss tangent the branch sees, the
     dielectric's own where the whole field runs in it.  One branch of a board
     may carry a negative ``loss_f``: a higher permittivity can take field away
-    from a pair of conductors.  The branches together dissipate.
+    from a pair of conductors.  Neither has the capacitance to be positive:
+    where conductors are divided between their pads, two pads of one conductor
+    are often joined by a negative one.  The branches together store and
+    dissipate; one alone need not.
     """
 
     capacitance_f: float
     loss_f: float = 0.0
 
     def __post_init__(self) -> None:
-        if not float(self.capacitance_f) > 0.0:
-            raise ValueError("a capacitance must be positive")
+        if not math.isfinite(self.capacitance_f) or float(self.capacitance_f) == 0.0:
+            raise ValueError("a capacitance must be finite and not zero")
 
     def impedance(self, omega: float) -> complex:
         return 1.0 / (omega * complex(float(self.loss_f), float(self.capacitance_f)))
