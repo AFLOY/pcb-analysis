@@ -1461,6 +1461,67 @@ permittivity (`dielectric_from_kicad_stackup` takes them in series and
 reports the spread), graded grids (refused), CUDA. A cell partly covered by
 copper (`copper_faces_by_layer`) counts as covered.
 
+### A real board: LM5145EVM-HD-20A (`SHEET_CAPACITANCE_EVM_RESULTS.json`)
+
+TI's four-layer layout, read from its KiCad copy by
+`experiments/sheet_capacitance_evm.py`: 34 x 21 mm around the two FETs, a port
+at every pad of Q1, Q2, D1, L2 and the seven input capacitors (18 ports), the
+slab at the stackup's 4.33. **No instrument was used.** The ringing
+frequency of the SW node with the high side on is computed with Q2 as
+485 pF and D1 as 39 pF at 48 V (D1's is its SPICE model's assumption); the
+package and capacitor-body inductances are guesses, hence three rows.
+
+SW to PGND is 29.5 pF on 0.25 mm cells and 30.9 pF on 0.5 mm. Against the same copper on 1 mm cells
+with the charge an unknown of the AC equations (dense, 2575 cells, 4909 branches):
+
+| Package / body inductance (nH) | No capacitance (MHz) | Charge solved for | Divided between pads | Reference pads |
+|---|---:|---:|---:|---:|
+| 0.0 / 0.0 | 225.2 | -0.99 % | -0.96 % | -5.41 % |
+| 0.3 / 0.3 | 173.1 | -0.93 % | -0.92 % | -3.18 % |
+| 0.6 / 0.5 | 147.4 | -0.89 % | -0.88 % | -2.33 % |
+
+The ringing frequency with the division is within 0.03 % of the direct solve,
+on the reference pads within 4.5 %, and leaving the
+capacitance out costs 1.0 %: on this loop the reference pads are worse than nothing.
+On the finer cells, beside a 20 % change of Q2's output capacitance:
+
+| Cell (mm) | Package / body (nH) | No capacitance (MHz) | Divided | Divided, slab at 4.8 | Reference pads | Output capacitance x 0.8 | x 1.2 |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 0.5 | 0.0 / 0.0 | 226.4 | -1.15 % | -1.26 % | -7.11 % | +11.1 % | -8.3 % |
+| 0.5 | 0.3 / 0.3 | 174.1 | -1.07 % | -1.18 % | -3.99 % | +11.2 % | -8.4 % |
+| 0.5 | 0.6 / 0.5 | 148.1 | -1.02 % | -1.12 % | -2.84 % | +11.3 % | -8.4 % |
+| 0.25 | 0.0 / 0.0 | 217.5 | -1.03 % | -1.13 % | -6.49 % | +11.0 % | -8.2 % |
+| 0.25 | 0.3 / 0.3 | 170.3 | -0.99 % | -1.09 % | -3.79 % | +11.2 % | -8.4 % |
+| 0.25 | 0.6 / 0.5 | 145.8 | -0.96 % | -1.05 % | -2.75 % | +11.3 % | -8.4 % |
+
+The board's capacitance moves the ringing by 1.0 to 1.1 %; 20 % of the output
+capacitance moves it by 8 to 11 %. A measured ringing frequency of this
+board cannot confirm the capacitance: the parts are not known well enough.
+TI's user guide (SNVU545A, figures 6 and 7) shows the node at 2 us per
+division, where the frequency cannot be read, so nothing was compared with a
+measurement. The damping of the ringing is not reported either: these runs
+take one filament through the foil, too few for the resistance at 200 MHz.
+
+**The near preconditioner stalls on this copper.** On 0.5 mm cells at 30 MHz GMRES does
+not converge. `L_near`, cut one cell away, is indefinite; once the resistance no longer covers
+that, the preconditioner misleads. Scaling the couplings it keeps (one
+port, one filament, at most 200 iterations asked to 1e-6; the operator and so the
+answer are untouched):
+
+| Couplings kept x | Lowest / highest eigenvalue of `L_near` | Iterations, 1 MHz | Iterations, 30 MHz | Residual, 30 MHz |
+|---:|---:|---:|---:|---:|
+| 1.0 | -0.013 | 69 | 200 | 4.2e-01 |
+| 0.9 | +0.003 | 59 | 88 | 9.1e-07 |
+| 0.7 | +0.031 | 46 | 43 | 1.1e-06 |
+| 0.6 | +0.033 | 47 | 43 | 1.1e-06 |
+| 0.5 | +0.037 | 46 | 44 | 9.8e-07 |
+| 0.0 | +0.058 | 60 | 62 | 8.6e-07 |
+
+The script sets 0.6 by replacing the function; `src/` is unchanged. With it the 18
+ports on 0.25 mm cells (39629 cells, 111024 branches) take
+109 to 120 iterations at 100 to 400 MHz. Whether the solver should do this
+by default is a comparison on the preconditioner's own fixtures, not made here.
+
 ## What is not done
 
 - The barrel's partial self inductance is taken as a given scalar. Nothing
