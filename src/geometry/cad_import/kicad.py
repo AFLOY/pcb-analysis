@@ -198,6 +198,8 @@ _STACKUP_LAYER = re.compile(
     re.S,
 )
 _THICKNESS = re.compile(r"\(thickness\s+([-+0-9.eE]+)")
+_EPSILON_R = re.compile(r"\(epsilon_r\s+([-+0-9.eE]+)")
+_LOSS_TANGENT = re.compile(r"\(loss_tangent\s+([-+0-9.eE]+)")
 
 
 @dataclass(frozen=True)
@@ -205,13 +207,16 @@ class KicadStackupEntry:
     name: str
     type: str
     thickness_mm: float | None
+    relative_permittivity: float | None = None
+    loss_tangent: float | None = None
 
 
 def read_kicad_stackup(board: str | Path) -> tuple[KicadStackupEntry, ...]:
     """The ``(stackup ...)`` entries of a ``.kicad_pcb``, top to bottom.
 
-    Only the layer name, type and thickness are read, which is what placing
-    the copper sheets in z needs; a board without a stackup section raises.
+    The layer name, type and thickness are read, which is what placing the
+    copper sheets in z needs, and a dielectric's permittivity and loss tangent
+    where the board states them; a board without a stackup section raises.
     """
 
     text = Path(board).read_text(encoding="utf-8")
@@ -232,13 +237,60 @@ def read_kicad_stackup(board: str | Path) -> tuple[KicadStackupEntry, ...]:
                 break
     entries = []
     for match in _STACKUP_LAYER.finditer(text[start:end]):
-        thickness = _THICKNESS.search(match.group("rest") or "")
-        entries.append(
-            KicadStackupEntry(match.group("name"), match.group("type"), float(thickness.group(1)) if thickness else None)
+        thickness, permittivity, loss = (
+            None if found is None else float(found.group(1))
+            for found in (pattern.search(match.group("rest") or "") for pattern in (_THICKNESS, _EPSILON_R, _LOSS_TANGENT))
         )
+        entries.append(KicadStackupEntry(match.group("name"), match.group("type"), thickness, permittivity, loss))
     if not any(entry.type == "copper" for entry in entries):
         raise ValueError(f"{board}: the stackup lists no copper layer")
     return tuple(entries)
+
+
+@dataclass(frozen=True)
+class LaminateDielectric:
+    """The dielectric between a board's outer copper layers taken as one material."""
+
+    relative_permittivity: float
+    loss_tangent: float
+    permittivity_spread: float
+    """The largest departure of one layer's permittivity from the one above, relative."""
+
+    def as_mapping(self) -> dict[str, float]:
+        """What ``port-impedance-problem/v1`` takes as ``dielectric``."""
+        return {"relative_permittivity": self.relative_permittivity, "loss_tangent": self.loss_tangent}
+
+
+def dielectric_from_kicad_stackup(entries: Sequence[KicadStackupEntry]) -> LaminateDielectric:
+    """The laminate of a KiCad stackup as one dielectric, its layers in series.
+
+    ``sum t / sum (t / eps)`` is exact for a field from the top copper to the
+    bottom; between two neighbouring copper layers the field sees only the
+    laminate there, which ``permittivity_spread`` lets the caller judge.  A
+    layer that states no loss tangent counts as lossless.
+    """
+
+    copper = [index for index, entry in enumerate(entries) if entry.type == "copper"]
+    if len(copper) < 2:
+        raise ValueError("the laminate needs two copper layers around it")
+    laminate = [
+        entry for entry in entries[copper[0] : copper[-1]]
+        if entry.type in ("core", "prepreg", "dielectric") and entry.thickness_mm
+    ]
+    if not laminate:
+        raise ValueError("no dielectric between the copper layers")
+    unstated = [entry.name for entry in laminate if entry.relative_permittivity is None]
+    if unstated:
+        raise ValueError(f"the stackup states no epsilon_r for {unstated}")
+    permittivity = [float(entry.relative_permittivity) for entry in laminate]  # type: ignore[arg-type]
+    thickness = [float(entry.thickness_mm) for entry in laminate]  # type: ignore[arg-type]
+    series = [t / eps for t, eps in zip(thickness, permittivity)]
+    mean = sum(thickness) / sum(series)
+    return LaminateDielectric(
+        mean,
+        sum(part * (entry.loss_tangent or 0.0) for part, entry in zip(series, laminate)) / sum(series),
+        max(abs(eps / mean - 1.0) for eps in permittivity),
+    )
 
 
 def layers_from_kicad_stackup(
@@ -380,6 +432,8 @@ __all__ = [
     "kicad_model_dir_variable",
     "read_kicad_footprints",
     "layers_from_kicad_stackup",
+    "LaminateDielectric",
+    "dielectric_from_kicad_stackup",
     "read_kicad_stackup",
     "kicad_cli_available",
     "kicad_cli_version",
