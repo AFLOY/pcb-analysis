@@ -4,12 +4,15 @@
 - ``thick``: strips with side walls in one medium, against a 2D boundary-element solve (walls included).
 - ``board``: the four-layer boost stage of ``port_impedance_scale_benchmark.py``: time, iterations, storage and the
   matrix against a finer charge grid, beside one frequency of the same board's impedance solve.
-- ``lumped``: a 40 mm strip pair in ``BoardNetwork``, the capacitance hung on the reference pads, against the
-  transmission line of the same R, L and C: what lumping costs, by frequency.
+- ``lumped``: a 40 mm strip pair in ``BoardNetwork``, the capacitance hung on the reference pads or divided between
+  the pads, against the transmission line of the same R, L and C: what lumping costs, by frequency.
+- ``divided``: a power stage over its plane against the same mesh solved with the charge an unknown of the AC
+  equations (dense): the capacitance on the reference pads, divided by the potentials of a direct current, and by those
+  of the impedance solve.
 
 Each part is a run of its own (``--part``), and ``--merge`` puts them together with the decision:
 
-    for part in accuracy board reference lumped impedance; do
+    for part in accuracy board reference lumped divided impedance; do
         .venv/bin/python experiments/sheet_capacitance_acceptance.py --part $part --out benchmark-results/sheet_capacitance_$part.json
     done
     .venv/bin/python experiments/sheet_capacitance_acceptance.py --merge benchmark-results/sheet_capacitance_*.json \\
@@ -30,17 +33,18 @@ from pathlib import Path
 
 import numpy as np
 import scipy
+import scipy.sparse
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from electrical.port_network import BoardNetwork, CurrentSource, Part, Tie  # noqa: E402
+from electrical.port_network import BoardNetwork, CurrentSource, DielectricCapacitance, Part, SeriesRLC, Tie, VoltageSource  # noqa: E402
 from electrical.sheet_peec import (  # noqa: E402
-    BoardDielectric, PortImpedanceProblem, SheetLayer, SheetMesh, SheetStackup, capacitance_matrix,
+    BoardDielectric, PortImpedanceProblem, SheetInductanceOperator, SheetLayer, SheetMesh, SheetStackup, capacitance_matrix,
     solve_port_capacitance_problem, solve_port_impedance_problem,
 )
-from electrical.sheet_peec.sheet_capacitance import VACUUM_PERMITTIVITY  # noqa: E402
+from electrical.sheet_peec.sheet_capacitance import VACUUM_PERMITTIVITY, conductor_labels  # noqa: E402
 from electrical.threads import thread_budget_scope  # noqa: E402
 
 PITCH = 0.2e-3
@@ -176,12 +180,25 @@ def reference(threads: int) -> dict:
 
 
 def impedance(threads: int) -> dict:
-    """One frequency of the board's impedance with one current sheet per foil and the default edge strands."""
+    """One frequency of the board's impedance with one current sheet per foil and the default edge strands, and its
+    capacitance divided between the pads."""
     settings = {"maximum_filaments": 1, "relative_tolerance": 1e-6}
     with thread_budget_scope(threads):
         started = time.perf_counter()
-        copper = solve_port_impedance_problem(_board_problem(), settings)
-    return {"seconds": time.perf_counter() - started, "ports": len(copper.ports), "frequency_hz": BOARD_HZ, "settings": settings}
+        copper = solve_port_impedance_problem(_board_problem(), settings, keep_solutions=True)
+        seconds = time.perf_counter() - started
+        print(f"impedance {seconds:.1f} s", flush=True)
+        divided = {}
+        for name, options in (("cell", {"capacitance_extrapolate": False}), ("extrapolated", {})):
+            result = solve_port_capacitance_problem(_board_problem(), options, impedance=copper)
+            matrix = result.between_pads()
+            divided[name] = {
+                **{key: result.metrics[key] for key in ("seconds", "iterations", "residual")},
+                "distributions": len(result.pads.names), "branches": len(result.parts()),
+                "smallest_eigenvalue_over_largest": float(np.divide(*np.linalg.eigvalsh(matrix.c_f)[[1, -1]])),
+            }
+            print(name, divided[name], flush=True)
+    return {"seconds": seconds, "ports": len(copper.ports), "frequency_hz": BOARD_HZ, "settings": settings, "divided": divided}
 
 
 def lumped(threads: int) -> dict:
@@ -208,8 +225,11 @@ def lumped(threads: int) -> dict:
 
     rows_out = []
     with thread_budget_scope(threads):
-        solved = {end: (solve_port_impedance_problem(problem(end), {"maximum_filaments": 1}),
-                        solve_port_capacitance_problem(problem(end))) for end in ("near", "far")}
+        solved = {}
+        for end in ("near", "far"):
+            solved[end] = (solve_port_impedance_problem(problem(end), {"maximum_filaments": 1}, keep_solutions=True),
+                           solve_port_capacitance_problem(problem(end)))
+        divided = solve_port_capacitance_problem(problem("far"), impedance=solved["far"][0])
         capacitance = solved["near"][1].between_conductors().between("GO", "RET")
         for k, frequency in enumerate(frequencies):
             z = solved["near"][0].impedances[k].z_ohm
@@ -220,7 +240,9 @@ def lumped(threads: int) -> dict:
             for load, line in (("short", root * np.tanh(angle)), ("open", root / np.tanh(angle))):
                 item = {"line_ohm": abs(line)}
                 for end, (copper_z, matrix) in solved.items():
-                    for name, parts in (("lumped", list(matrix.parts())), ("no_capacitance", [])):
+                    for name, parts in (("lumped", list(matrix.parts())), ("no_capacitance", []), ("divided", list(divided.parts()))):
+                        if name == "divided" and end == "near":
+                            continue
                         if load == "open" and not parts:
                             continue
                         network = BoardNetwork(
@@ -231,6 +253,137 @@ def lumped(threads: int) -> dict:
                 row[load] = item
             rows_out.append(row)
     return {"capacitance_pf": capacitance * 1e12, "length_mm": pitch_mm * columns, "rows": rows_out}
+
+
+def _direct_current_weights(mesh: SheetMesh, pads: dict[str, list[int]], references: dict[str, str]) -> np.ndarray:
+    """The candidate not adopted: how a direct current's potential follows the pads', a column per pad."""
+    _, labels = conductor_labels(mesh)
+    incidence = mesh.incidence()
+    laplacian = (incidence.T @ scipy.sparse.diags(1.0 / mesh.resistances()) @ incidence).toarray()
+    # a tie of every conductor to nowhere: with no net current into it, it carries none
+    laplacian += (labels[:, None] == labels[None, :]) * laplacian.max() / len(laplacian)
+    names, mean = list(pads), np.zeros((mesh.node_count, len(pads)))
+    for k, nodes in enumerate(pads.values()):
+        mean[nodes, k] = 1.0 / len(nodes)
+    drive = np.stack([mean[:, names.index(p)] - mean[:, names.index(r)] for p, r in references.items()], axis=1)
+    response = np.linalg.solve(laplacian, drive)
+    for reference in set(references.values()):
+        on = labels == labels[pads[reference][0]]
+        response[on] -= mean[:, names.index(reference)] @ response
+    ports = np.linalg.solve((drive.T @ response).T, response.T).T
+    weights = np.zeros_like(mean)
+    for k, port in enumerate(references):
+        weights[:, names.index(port)] = ports[:, k]
+    for reference in set(references.values()):
+        on = labels == labels[pads[reference][0]]
+        weights[on, names.index(reference)] = 1.0 - weights[on].sum(axis=1)
+    return weights
+
+
+def _stage(gap_mm: float, frequencies: list[float]) -> dict:
+    """VIN and SW pours and a sense trace over a PGND plane, 24 x 16 mm at 0.8 mm cells."""
+    def box(layer, y0, y1, x0, x1):
+        return [{"layer": layer, "x": x, "y": y} for y in range(y0, y1) for x in range(x0, x1)]
+
+    top = box("F.Cu", 1, 9, 1, 12) + box("F.Cu", 1, 9, 13, 29) + box("F.Cu", 9, 16, 20, 29) + box("F.Cu", 11, 13, 1, 19)
+    pads = {
+        "PGND.in": box("B.Cu", 2, 5, 1, 3), "PGND.q": box("B.Cu", 3, 6, 13, 15), "PGND.out": box("B.Cu", 12, 15, 26, 28),
+        "VIN.in": box("F.Cu", 2, 5, 1, 3), "VIN.q": box("F.Cu", 3, 6, 10, 12), "SW.q": box("F.Cu", 3, 6, 13, 15),
+        "SW.l": box("F.Cu", 12, 15, 26, 28), "SW.d": box("F.Cu", 2, 4, 26, 28),
+        "SENSE.a": box("F.Cu", 11, 13, 1, 2), "SENSE.b": box("F.Cu", 11, 13, 18, 19),
+    }
+    references = {"PGND.q": "PGND.in", "PGND.out": "PGND.in", "VIN.q": "VIN.in", "SW.l": "SW.q", "SW.d": "SW.q", "SENSE.b": "SENSE.a"}
+    return {
+        "schema": "port-impedance-problem/v1", "name": "stage", "grid": {"rows": 20, "columns": 30, "pitch_mm": 0.8},
+        "layers": [{"name": n, "order": i, "center_z_mm": z, "thickness_mm": 0.035, "resistivity_ohm_m": 1.724e-8}
+                   for i, (n, z) in enumerate((("F.Cu", gap_mm + 0.035), ("B.Cu", 0.0)))],
+        "copper_by_layer": {"F.Cu": [{"x": c["x"], "y": c["y"]} for c in top], "B.Cu": [{"x": x, "y": y} for y in range(20) for x in range(30)]},
+        "vertical_connections": [], "frequencies_hz": frequencies, "dielectric": {"relative_permittivity": EPS},
+        "pads": [{"name": n, "part": n.split(".")[1], "net": n.split(".")[0], "cells": c} for n, c in pads.items()],
+        "ports": [{"pad": p, "reference": r} for p, r in references.items()],
+    }
+
+
+def _pads_with_charge(mesh: SheetMesh, dielectric: BoardDielectric, pads: dict[str, list[int]], frequencies: list[float]) -> list[np.ndarray]:
+    """The admittance between the pads from ``Z I = A V``, ``A^T I + j omega C V = I_src``, dense."""
+    operator = SheetInductanceOperator(mesh.shape, mesh.pitch_m, mesh.stackup)
+    inductance = np.stack([mesh.gather(*operator.apply(*mesh.scatter(unit))).real for unit in np.eye(mesh.branch_count)], axis=1)
+    cells = np.eye(mesh.node_count)
+    capacitance = capacitance_matrix(mesh, dielectric, potentials=cells, tolerance=1e-8).c_f
+    incidence = mesh.incidence().toarray()
+    mean = np.stack([np.isin(np.arange(mesh.node_count), nodes) / len(nodes) for nodes in pads.values()], axis=1)
+    drive = mean[:, 1:] - mean[:, :1]
+    to_pads = np.vstack([-np.ones(len(pads) - 1), np.eye(len(pads) - 1)])
+    out = []
+    for frequency in frequencies:
+        omega = 2.0 * math.pi * frequency
+        copper = incidence.T @ np.linalg.solve(np.diag(mesh.resistances()) + 1j * omega * inductance, incidence)
+        out.append(to_pads @ np.linalg.inv(drive.T @ np.linalg.solve(copper + 1j * omega * capacitance, drive)) @ to_pads.T)
+    return out
+
+
+def divided(threads: int) -> dict:
+    frequencies = [30e6, 100e6, 200e6, 300e6]
+    settings = {"capacitance_extrapolate": False}                     # the cells the reference has
+    out = {}
+    with thread_budget_scope(threads):
+        for gap in (0.2, 1.51):
+            problem = PortImpedanceProblem.from_mapping(_stage(gap, frequencies))
+            copper = solve_port_impedance_problem(problem, {"maximum_filaments": 1, "edge_strands": False}, keep_solutions=True)
+            mesh = copper.meshes[-1]
+            index = {layer.name.split("#")[0]: k for k, layer in enumerate(mesh.stackup.layers)}
+            assert len(index) == len(mesh.stackup)                    # one sheet per foil, as in the dense reference
+            pads = {pad.name: [mesh.node_index[(index[layer], y, x)] for layer, x, y in pad.cells] for pad in problem.pads}
+            whole = _pads_with_charge(mesh, problem.dielectric, pads, frequencies)
+            direct = capacitance_matrix(mesh, problem.dielectric, potentials=_direct_current_weights(mesh, pads, copper.references),
+                                        names=list(pads), tolerance=1e-8).isolated()
+            by_impedance = solve_port_capacitance_problem(problem, settings, impedance=copper)
+            methods = {
+                "reference_pads": solve_port_capacitance_problem(problem, settings).parts(),
+                "direct_current_weights": tuple(
+                    Part(f"C:{a}|{b}", a, b, DielectricCapacitance(-float(direct.c_f[i, j])))
+                    for i, a in enumerate(direct.names) for j, b in enumerate(direct.names) if i < j),
+                "impedance_weights": by_impedance.parts(),
+            }
+            names = list(pads)
+            sense = Part("R", "SENSE.a", "PGND.in", SeriesRLC(1e3))
+            rows = []
+            for k, frequency in enumerate(frequencies):
+                def loop(y: np.ndarray) -> complex:
+                    return _between(y, names, "SW.q", "PGND.q", (("SW.d", "PGND.out", 1e9), ("SENSE.a", "PGND.in", 1e-3)))
+
+                def coupling(y: np.ndarray) -> complex:
+                    y = _load(y, names, (("SENSE.a", "PGND.in", 1e-3),))
+                    free = [i for i, n in enumerate(names) if n not in ("PGND.in", "SW.q")]
+                    return np.linalg.solve(y[np.ix_(free, free)], -y[free, names.index("SW.q")])[free.index(names.index("SENSE.a"))]
+
+                truth = {"loop_ohm": abs(loop(whole[k])), "sense_per_volt": abs(coupling(whole[k]))}
+                row = {"frequency_hz": frequency, **truth}
+                for name, parts in methods.items():
+                    shorted = BoardNetwork([copper.impedances[k]], [*parts, sense, Part("short", "SW.d", "PGND.out", Tie())], ground="PGND.q",
+                                           current_sources=[CurrentSource("I", "PGND.q", "SW.q", {frequency: 1.0})]).solve(frequency)
+                    driven = BoardNetwork([copper.impedances[k]], [*parts, sense], ground="PGND.in",
+                                          voltage_sources=[VoltageSource("V", "SW.q", "PGND.in", {frequency: 1.0})]).solve(frequency)
+                    row[name] = {"loop": abs(shorted.pad_voltage_v["SW.q"] / loop(whole[k]) - 1.0),
+                                 "sense": abs(driven.pad_voltage_v["SENSE.a"] / coupling(whole[k]) - 1.0)}
+                rows.append(row)
+            out[f"{gap:g}"] = {"gap_mm": gap, "nodes": int(mesh.node_count), "rows": rows}
+    return out
+
+
+def _load(y: np.ndarray, names: list[str], loads) -> np.ndarray:
+    y = y.copy()
+    for a, b, load in loads:
+        i, j = names.index(a), names.index(b)
+        y[[i, j], [i, j]] += load
+        y[[i, j], [j, i]] -= load
+    return y
+
+
+def _between(y: np.ndarray, names: list[str], into: str, out: str, loads) -> complex:
+    y, kept = _load(y, names, loads), [k for k, n in enumerate(names) if n != out]
+    drive = np.array([float(names[k] == into) for k in kept])
+    return np.linalg.solve(y[np.ix_(kept, kept)], drive)[kept.index(names.index(into))]
 
 
 def _environment(threads: int) -> dict:
@@ -246,7 +399,7 @@ def accuracy(threads: int) -> dict:
         return {"cell_mm": PITCH * 1e3, "microstrip": microstrip(), "thick": thick()}
 
 
-PARTS = {"accuracy": accuracy, "board": board, "reference": reference, "lumped": lumped, "impedance": impedance}
+PARTS = {"accuracy": accuracy, "board": board, "reference": reference, "lumped": lumped, "divided": divided, "impedance": impedance}
 
 
 def _merge(paths: list[str]) -> dict:
@@ -264,11 +417,14 @@ def _merge(paths: list[str]) -> dict:
         run = report["board"][name]
         run["largest_branch_change_against_reference"] = max(abs(run["branches_pf"][k] / fine[k] - 1.0) for k in fine)
     share = report["board"]["extrapolated"]["seconds"] / report["impedance"]["seconds"]
+    divided_share = report["impedance"]["divided"]["extrapolated"]["seconds"] / report["impedance"]["seconds"]
     report["decision"] = {
         "status": "experiment, not adopted",
         "criteria": {"largest_error": ACCURACY, "share_of_one_impedance_frequency": COST},
         "largest_error": worst, "share_of_one_impedance_frequency": share,
         "meets_criteria": bool(worst <= ACCURACY and share <= COST),
+        "divided_between_pads": {"share_of_one_impedance_frequency": divided_share,
+                                 "meets_criteria": bool(worst <= ACCURACY and divided_share <= COST)},
     }
     report["environment"] = environments
     return report
