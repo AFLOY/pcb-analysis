@@ -314,3 +314,24 @@ def test_the_regularization_of_a_stranded_near_matrix_is_set_against_its_branche
     assert 0.5 * uncut_median < scale < 2.0 * uncut_median
     _, _, delta = quasi_definite_near_matrix(cut, reduction.reduced, 1e-8, scale)
     assert delta == 1e-8 / scale
+
+
+@pytest.mark.parametrize("filaments", [1, 64])
+def test_the_near_inductance_of_a_mesh_with_edge_strands_is_definite(filaments: int) -> None:
+    """The exact pair inductances of the strands and the grid's near field, tapered together, leave no negative direction."""
+    from electrical.sheet_peec import sheet_peec as sheet
+
+    problem = cfc.CurrentFieldProblem.from_mapping(_strip_pair(1.2, 4.0, 0.2, 3e7))
+    mesh, operator, _ = cfc._sheet_geometry(problem, {"maximum_filaments": filaments, "edge_strands": True})
+    assert mesh.strands.extra_count > 0
+    operator = sheet._with_barrels(mesh, operator)
+    frequency = 3e7
+    local = sheet.branch_impedances(mesh, frequency)
+    near = sheet._near_impedance(mesh, operator, 2 * np.pi * frequency, local, np.ones(mesh.branch_count, dtype=bool))
+    foil = np.diag(local)  # what the foil itself adds: not the inductance between branches
+    coupling = sheet.face_coupling(mesh, frequency)
+    if coupling is not None:
+        foil = foil + coupling.toarray()
+    for reactance in ((near.toarray() - foil).imag, near.toarray().imag):
+        own = np.sqrt(np.diag(reactance))
+        assert np.linalg.eigvalsh(reactance / own / own[:, None])[0] > 0.0

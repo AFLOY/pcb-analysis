@@ -22,10 +22,8 @@ import scipy.sparse as sp
 
 from .sheet_operator import SheetInductanceOperator
 from .sheet_peec import (
-    _branch_layers,
-    _branch_places,
     _conductor_of_layer,
-    _near_coupling_scale,
+    _near_taper,
     branch_impedances,
     face_coupling,
     SheetMesh,
@@ -158,8 +156,8 @@ def device_quasi_definite_near(
 
     The near matrix of the CUDA solve was assembled on the host: the near
     inductance read off the convolution tables, filtered to one copper layer
-    (a cut layer's filaments together), its couplings between cells scaled
-    (``_near_coupling_scale``), cut to the active branches, made
+    (a cut layer's filaments together), its couplings tapered with the
+    distance between cells (``_near_taper``), cut to the active branches, made
     ``R + j omega L`` and stacked with the incidence.  On a 0.2 mm hot loop
     with its planes cut into filaments that took 9.4 s on a Colab A100 host.
     Here only the few table values the near radius reaches are read on the
@@ -192,10 +190,6 @@ def device_quasi_definite_near(
     conductor_ids = {name: k for k, name in enumerate(dict.fromkeys(conductors))}
     sheet = np.asarray([conductor_ids[name] for name in conductors], dtype=np.int64)
     count = mesh.branch_count
-    coupling_scale = _near_coupling_scale(
-        mesh, operator, omega, resistance, active_branches,
-        np.append(sheet, -1)[_branch_layers(mesh)], _branch_places(mesh),
-    )
     position = np.full(count, -1, dtype=np.int64)
     active_index = np.flatnonzero(active_branches)
     position[active_index] = np.arange(len(active_index))
@@ -230,8 +224,7 @@ def device_quasi_definite_near(
                     values = np.array(
                         [table_of(lvl, other)[dr % padded_rows, dc % padded_cols] for lvl in range(levels_count)]
                     )
-                    if (dr, dc) != (0, 0):  # another cell: scaled as on the host
-                        values = coupling_scale * values
+                    values = _near_taper(dr, dc) * values
                     slots.append((other, dr, dc, reaches, values))
         groups.append((sources, number, active_lookup, slots))
 

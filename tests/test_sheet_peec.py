@@ -283,53 +283,42 @@ class AlternatingCurrentTests(unittest.TestCase):
     def test_the_near_impedance_keeps_the_couplings_on_a_branch_s_own_layer(self):
         # The layers above and below are left to the Krylov iterations; within
         # a layer (and among the vertical branches) the entries are the
-        # operator's near inductance: whole within a cell and, where a cell's
-        # reactance rules over its resistance, scaled to the next.
-        from electrical.sheet_peec.sheet_peec import (
-            NEAR_COUPLING_SCALE, _branch_layers, _branch_places, _near_impedance,
-        )
+        # operator's near inductance, tapered with the distance between cells.
+        from electrical.sheet_peec.sheet_peec import _branch_cells, _branch_layers, _near_impedance
 
+        omega = 2e6
         resistance = self.mesh.resistances()
         active = np.ones(self.mesh.branch_count, dtype=bool)
-        layer, place = _branch_layers(self.mesh), _branch_places(self.mesh)
+        near = _near_impedance(self.mesh, self.operator, omega, resistance, active).tocoo()
+        layer, cell = _branch_layers(self.mesh), _branch_cells(self.mesh)
+        self.assertTrue(np.all(layer[near.row] == layer[near.col]))
         full = self.operator.near_inductance(self.mesh).toarray()
         self.assertTrue(np.any(full[layer[:, None] != layer[None, :]] != 0.0))  # there was something to drop
-        own_layer = np.where(layer[:, None] == layer[None, :], full, 0.0)
-        apart = place[:, None] != place[None, :]
-        self.assertTrue(np.any(own_layer[apart] != 0.0))  # and something to scale
-        for omega, scale in ((2e6, 1.0), (2e8, NEAR_COUPLING_SCALE)):
-            near = _near_impedance(self.mesh, self.operator, omega, resistance, active)
-            np.testing.assert_array_equal(
-                near.toarray(),
-                np.diag(resistance) + 1j * omega * np.where(apart, scale * own_layer, own_layer),
-            )
-
-    def test_the_filaments_of_a_layer_share_the_resistance_that_decides_the_coupling_scale(self):
-        # One layer cut in two is the same copper: it changes over where the
-        # layer whole does, though each filament has twice the resistance.
-        from electrical.sheet_peec.sheet_peec import (
-            NEAR_COUPLING_REACTANCE, NEAR_COUPLING_SCALE, _branch_layers, _branch_places, _inline_self_inductance,
-            _near_coupling_scale,
+        apart = np.abs(cell[:, None] - cell[None, :])
+        weight = np.array([1.0, 0.5, 0.0])[np.minimum(apart, 2)].prod(axis=2)
+        self.assertEqual(set(weight[full != 0.0]), {1.0, 0.5, 0.25})
+        expected = np.where(layer[:, None] == layer[None, :], weight * full, 0.0)
+        np.testing.assert_array_equal(
+            near.toarray(), np.diag(resistance) + 1j * omega * expected,
         )
 
-        whole = SheetStackup((SheetLayer("F.Cu", 0.0, 70e-6),))
-        cut = SheetStackup((SheetLayer("F.Cu#0", 17.5e-6, 35e-6), SheetLayer("F.Cu#1", -17.5e-6, 35e-6)))
-        for stackup in (whole, cut):
-            layers = len(stackup)
-            mesh = SheetMesh((3, 4), 2e-4, stackup, np.ones((layers, 3, 4), dtype=bool))
-            operator = SheetInductanceOperator((3, 4), 2e-4, stackup)
-            own = _inline_self_inductance(mesh, operator)[0]
-            omega = NEAR_COUPLING_REACTANCE * mesh.resistances()[0] / layers / own
-            arguments = (mesh.resistances(), np.ones(mesh.branch_count, dtype=bool),
-                         np.zeros_like(_branch_layers(mesh)), _branch_places(mesh))
-            self.assertEqual(_near_coupling_scale(mesh, operator, 0.99 * omega, *arguments), 1.0)
-            self.assertEqual(_near_coupling_scale(mesh, operator, 1.01 * omega, *arguments), NEAR_COUPLING_SCALE)
+    def test_the_near_taper_is_the_mean_of_the_four_ways_to_lay_blocks_of_two_cells(self):
+        # What keeps the near inductance definite: a coupling within a block
+        # is kept, one between blocks dropped, whichever way the blocks lie.
+        from electrical.sheet_peec.sheet_peec import _near_taper
+
+        row, col = (axis.ravel() for axis in np.indices((5, 6)))
+        kept = [
+            ((row + a) // 2 == ((row + a) // 2)[:, None]) & ((col + b) // 2 == ((col + b) // 2)[:, None])
+            for a in (0, 1) for b in (0, 1)
+        ]
+        np.testing.assert_array_equal(_near_taper(row - row[:, None], col - col[:, None]), np.mean(kept, axis=0))
 
     def test_the_near_inductance_of_a_pour_is_definite_and_gmres_does_not_stall_on_it(self):
         # A pour of fine cells at 30 MHz, where the resistance is a small part
         # of the impedance.  With the couplings to the next cells kept whole the
         # near inductance had negative eigenvalues (-0.18 of the self term) and
-        # this mesh took 178 iterations; scaled, 24.
+        # this mesh took 178 iterations; tapered, 24.
         from electrical.sheet_peec.sheet_peec import _near_impedance
 
         size, omega = 16, 2.0 * np.pi * 3e7
@@ -352,19 +341,19 @@ class AlternatingCurrentTests(unittest.TestCase):
 
     def test_the_filaments_of_a_cell_keep_their_couplings_whole_in_the_near_impedance(self):
         # Two filaments of one layer couple almost as strongly as each to
-        # itself: a branch and the filament beneath it are one place.
-        from electrical.sheet_peec.sheet_peec import NEAR_COUPLING_SCALE, _near_impedance
+        # itself: a branch and the filament beneath it are in one cell.
+        from electrical.sheet_peec.sheet_peec import _near_impedance
 
         stackup = SheetStackup((SheetLayer("F.Cu#0", 0.0, 35e-6), SheetLayer("F.Cu#1", -35e-6, 35e-6)))
         mesh = SheetMesh((3, 4), 2e-4, stackup, np.ones((2, 3, 4), dtype=bool))
         operator = SheetInductanceOperator((3, 4), 2e-4, stackup)
         active = np.ones(mesh.branch_count, dtype=bool)
-        near = _near_impedance(mesh, operator, 2e8, mesh.resistances(), active).toarray().imag
-        full = 2e8 * operator.near_inductance(mesh).toarray()
+        near = _near_impedance(mesh, operator, 1.0, mesh.resistances(), active).toarray().imag
+        full = operator.near_inductance(mesh).toarray()
         index = {cell: k for k, cell in enumerate(mesh.branch_x)}
         here, below, beside = index[(0, 1, 1)], index[(1, 1, 1)], index[(1, 2, 1)]
-        self.assertAlmostEqual(near[here, below] / full[here, below], 1.0, places=12)
-        self.assertAlmostEqual(near[here, beside] / full[here, beside], NEAR_COUPLING_SCALE, places=12)
+        self.assertEqual(near[here, below], full[here, below])
+        self.assertEqual(near[here, beside], 0.5 * full[here, beside])
 
     def test_the_block_preconditioner_reaches_the_near_preconditioner_solution(self):
         # Block elimination with Z_near factored alone and the Schur complement

@@ -76,10 +76,8 @@ def _pairwise(device, x, y, z):
     return device._convolve(spectra(x), "x"), device._convolve(spectra(y), "y"), device._convolve_z(spectra(z))
 
 
-@pytest.mark.parametrize(
-    "filaments, barrels, frequency_hz", [(1, False, 3e7), (64, False, 3e7), (64, True, 3e7), (1, False, 1e4)]
-)
-def test_the_device_near_matrix_is_the_host_one(filaments: int, barrels: bool, frequency_hz: float) -> None:
+@pytest.mark.parametrize("filaments, barrels", [(1, False), (64, False), (64, True)])
+def test_the_device_near_matrix_is_the_host_one(filaments: int, barrels: bool) -> None:
     """device_quasi_definite_near, run on NumPy and SciPy, gives the host path's matrix bit for bit."""
     from electrical.sheet_peec import current_field_contract as cfc
     from electrical.sheet_peec import sheet_peec as sheet
@@ -87,7 +85,7 @@ def test_the_device_near_matrix_is_the_host_one(filaments: int, barrels: bool, f
 
     from test_current_field_contract import _problem
 
-    value = _problem(frequency_hz=frequency_hz)
+    value = _problem(frequency_hz=3e7)
     if barrels:
         for connection in value["vertical_connections"]:
             connection["barrel"] = {"outer_diameter_mm": 0.3, "drill_diameter_mm": 0.25}
@@ -97,7 +95,7 @@ def test_the_device_near_matrix_is_the_host_one(filaments: int, barrels: bool, f
     assert hasattr(operator, "_delta_branch") == barrels
     terminals = cfc._sheet_terminals(problem, geometry)
     reduction = sheet._reduce(mesh, mesh.incidence(), sheet._source_vector(mesh, terminals), None)
-    omega, resistance = 2 * np.pi * frequency_hz, mesh.resistances()
+    omega, resistance = 2 * np.pi * 3e7, mesh.resistances()
     near = sheet._near_impedance(mesh, operator, omega, resistance, reduction.active_branches)
     host, host_sign, host_delta = quasi_definite_near_matrix(near, reduction.reduced, 1e-8)
     device, device_sign, device_delta = device_quasi_definite_near(
