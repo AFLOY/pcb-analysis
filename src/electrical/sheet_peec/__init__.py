@@ -46,6 +46,12 @@ from .port_impedance_contract import (
     ProblemPad,
     solve_port_impedance_problem,
 )
+from .sheet_capacitance import (
+    BoardDielectric,
+    SheetCapacitance,
+    SheetPotentialOperator,
+    capacitance_matrix,
+)
 from .sheet_operator import SheetInductanceOperator, SheetLayer, SheetStackup
 from .sheet_peec import (
     SheetMesh,
@@ -79,6 +85,10 @@ __all__ = [
     "solve_port_impedance",
     "CURRENT_FIELD_PROBLEM_SCHEMA",
     "CURRENT_FIELD_RESULT_SCHEMA",
+    "BoardDielectric",
+    "SheetCapacitance",
+    "SheetPotentialOperator",
+    "capacitance_matrix",
     "CellGeometry",
     "ConductanceNetwork",
     "CudaSheetSolveError",
