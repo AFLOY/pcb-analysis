@@ -20,7 +20,7 @@ No solver of the copper lives here, and no circuit simulator is run.
 from .assembly import BoardNetwork, CopperPorts, NetworkSolution, NetworkSpectrum, NetworkTransfer
 from .frequency import FREQUENCY_RTOL, distinct_frequencies, match_frequency
 from .loops import loop_impedance, mesh_matrices
-from .lumped import SeriesRLC, capacitor
+from .lumped import DielectricCapacitance, SeriesRLC, capacitor
 from .moments import WindowMoments, close_kcl, port_block, window_moments
 from .nodal import SHORT_OHM, Branch, nodal_voltages
 from .parts import CurrentSource, ImpedanceModel, Part, TabulatedImpedance, Tie, VoltageSource
@@ -63,6 +63,7 @@ __all__ = [
     "CopperPorts",
     "BoardNetwork",
     "Branch",
+    "DielectricCapacitance",
     "PortNetwork",
     "Resistor",
     "SHORT_OHM",

@@ -27,9 +27,30 @@ class SeriesRLC:
         return z + (1.0 / (1j * omega * c) if c > 0.0 else 0j)
 
 
+@dataclass(frozen=True)
+class DielectricCapacitance:
+    """The capacitance between two conductors through a lossy dielectric: ``Y = ω (loss + jC)``.
+
+    ``loss_f`` over ``capacitance_f`` is the loss tangent the branch sees, the
+    dielectric's own where the whole field runs in it.  One branch of a board
+    may carry a negative ``loss_f``: a higher permittivity can take field away
+    from a pair of conductors.  The branches together dissipate.
+    """
+
+    capacitance_f: float
+    loss_f: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not float(self.capacitance_f) > 0.0:
+            raise ValueError("a capacitance must be positive")
+
+    def impedance(self, omega: float) -> complex:
+        return 1.0 / (omega * complex(float(self.loss_f), float(self.capacitance_f)))
+
+
 def capacitor(capacitance_f: float, esr_ohm: float, esl_h: float) -> SeriesRLC:
     """A capacitor's series model from the figures a datasheet gives."""
     return SeriesRLC(resistance_ohm=esr_ohm, inductance_h=esl_h, capacitance_f=capacitance_f)
 
 
-__all__ = ["SeriesRLC", "capacitor"]
+__all__ = ["DielectricCapacitance", "SeriesRLC", "capacitor"]
