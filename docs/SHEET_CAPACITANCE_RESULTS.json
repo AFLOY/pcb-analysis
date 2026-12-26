@@ -1,0 +1,278 @@
+{
+ "schema": "sheet-capacitance-acceptance/v1",
+ "relative_permittivity": 4.3,
+ "accuracy": {
+  "cell_mm": 0.2,
+  "microstrip": [
+   {
+    "width_mm": 4.8,
+    "gap_mm": 1.51,
+    "reference_pf_per_m": 146.64924483223731,
+    "cell": -0.0054874849620418775,
+    "extrapolated": 0.0017947677385836691
+   },
+   {
+    "width_mm": 1.2,
+    "gap_mm": 1.51,
+    "reference_pf_per_m": 53.10561997861637,
+    "cell": -0.021459694933800733,
+    "extrapolated": -0.0005923608329537755
+   },
+   {
+    "width_mm": 4.8,
+    "gap_mm": 0.2,
+    "reference_pf_per_m": 945.0986277001722,
+    "cell": -0.005548460616839779,
+    "extrapolated": -0.0018756199763199088
+   }
+  ],
+  "thick": [
+   {
+    "kind": "coplanar",
+    "width_mm": 1.0,
+    "gap_mm": 0.2,
+    "copper_um": 71.0,
+    "reference_pf_per_m": 25.093102114625154,
+    "reference_change_from_half_the_panels": -2.7512778704830154e-05,
+    "cell": -0.11718350814669487,
+    "extrapolated": -0.03049898104945814
+   },
+   {
+    "kind": "coplanar",
+    "width_mm": 1.0,
+    "gap_mm": 0.2,
+    "copper_um": 35.0,
+    "reference_pf_per_m": 23.322301464648493,
+    "reference_change_from_half_the_panels": -2.231610251746119e-05,
+    "cell": -0.09649949133792446,
+    "extrapolated": -0.017706749411736
+   },
+   {
+    "kind": "stacked",
+    "width_mm": 1.0,
+    "gap_mm": 0.2,
+    "copper_um": 71.0,
+    "reference_pf_per_m": 60.07824648224244,
+    "reference_change_from_half_the_panels": -1.3577237554240895e-05,
+    "cell": -0.041661621075041566,
+    "extrapolated": -0.014834729224326382
+   },
+   {
+    "kind": "stacked",
+    "width_mm": 4.8,
+    "gap_mm": 0.2,
+    "copper_um": 35.0,
+    "reference_pf_per_m": 231.12242890746367,
+    "reference_change_from_half_the_panels": -1.0621302532376475e-05,
+    "cell": -0.008944494983971873,
+    "extrapolated": -0.002698730952263362
+   }
+  ]
+ },
+ "board": {
+  "cell": {
+   "seconds": 0.902565088999836,
+   "iterations": 37,
+   "residual": 9.26300177644784e-09,
+   "nodes": 28195,
+   "pieces_of_copper": 5,
+   "branches_pf": {
+    "VIN|PGND": 31.0767019312168,
+    "VIN|VOUT": 0.032273039279339284,
+    "VIN|SW": 0.08047258817665229,
+    "PGND|VOUT": 44.38193791405838,
+    "PGND|SW": 13.141634894719928,
+    "VOUT|SW": 0.0821286792569134
+   },
+   "largest_branch_change_against_reference": 0.17567087025591477
+  },
+  "extrapolated": {
+   "seconds": 6.381291317000432,
+   "iterations": 91,
+   "residual": 9.632303904777353e-09,
+   "nodes": 28195,
+   "pieces_of_copper": 5,
+   "branches_pf": {
+    "VIN|PGND": 31.483779750417167,
+    "VIN|VOUT": 0.032904351824221446,
+    "VIN|SW": 0.09563021669753141,
+    "PGND|VOUT": 44.94307586167412,
+    "PGND|SW": 13.245184389723617,
+    "VOUT|SW": 0.09728046148421095
+   },
+   "largest_branch_change_against_reference": 0.02040216310097842
+  }
+ },
+ "reference": {
+  "seconds": 44.12221147299988,
+  "iterations": 136,
+  "residual": 9.632303904777353e-09,
+  "nodes": 28195,
+  "pieces_of_copper": 5,
+  "branches_pf": {
+   "VIN|PGND": 31.553969797586635,
+   "VIN|VOUT": 0.032843727405099894,
+   "VIN|SW": 0.09762191492812486,
+   "PGND|VOUT": 45.041123495038434,
+   "PGND|SW": 13.265839525935286,
+   "VOUT|SW": 0.09927815985783259
+  }
+ },
+ "lumped": {
+  "capacitance_pf": 6.00922391704725,
+  "length_mm": 40.0,
+  "rows": [
+   {
+    "frequency_hz": 1000000.0,
+    "electrical_length_rad": 0.0016114613012677167,
+    "short": {
+     "line_ohm": 0.06908437585338457,
+     "lumped_reference_near": 1.7389518053700558e-06,
+     "no_capacitance_reference_near": 8.69473879707998e-07,
+     "lumped_reference_far": 8.694738794879306e-07,
+     "no_capacitance_reference_far": 8.694738797113117e-07
+    },
+    "open": {
+     "line_ohm": 26485.08495274762,
+     "lumped_reference_near": 8.693448876983021e-07,
+     "lumped_reference_far": 1.7390785495341057e-06
+    }
+   },
+   {
+    "frequency_hz": 30000000.0,
+    "electrical_length_rad": 0.04787925712438454,
+    "short": {
+     "line_ohm": 2.025405083375616,
+     "lumped_reference_near": 0.0015316926738633252,
+     "no_capacitance_reference_near": 0.0007642659232341647,
+     "lumped_reference_far": 0.0007642659232346087,
+     "no_capacitance_reference_far": 0.0007642659232346087
+    },
+    "open": {
+     "line_ohm": 882.1622178735596,
+     "lumped_reference_near": 0.0007648504602087745,
+     "lumped_reference_far": 0.001529350228557983
+    }
+   },
+   {
+    "frequency_hz": 100000000.0,
+    "electrical_length_rad": 0.15952374435015465,
+    "short": {
+     "line_ohm": 6.797653432202356,
+     "lumped_reference_near": 0.017393439843701414,
+     "no_capacitance_reference_near": 0.0084970464949839,
+     "lumped_reference_far": 0.008497046494984123,
+     "no_capacitance_reference_far": 0.008497046494984123
+    },
+    "open": {
+     "line_ohm": 262.60063242053735,
+     "lumped_reference_near": 0.008569864821773673,
+     "lumped_reference_far": 0.017096081074216646
+    }
+   },
+   {
+    "frequency_hz": 200000000.0,
+    "electrical_length_rad": 0.31900029208151975,
+    "short": {
+     "line_ohm": 13.952295829920988,
+     "lumped_reference_near": 0.07526778724106356,
+     "no_capacitance_reference_near": 0.03415278393629613,
+     "lumped_reference_far": 0.03415278393629602,
+     "no_capacitance_reference_far": 0.03415278393629602
+    },
+    "open": {
+     "line_ohm": 127.90284273931955,
+     "lumped_reference_near": 0.03536044016003013,
+     "lumped_reference_far": 0.06999911471403937
+    }
+   },
+   {
+    "frequency_hz": 300000000.0,
+    "electrical_length_rad": 0.4784689942162091,
+    "short": {
+     "line_ohm": 21.908998895184574,
+     "lumped_reference_near": 0.19639149385193097,
+     "no_capacitance_reference_near": 0.07750153791509845,
+     "lumped_reference_far": 0.07750153791509845,
+     "no_capacitance_reference_far": 0.07750153791509856
+    },
+    "open": {
+     "line_ohm": 81.44157474952523,
+     "lumped_reference_near": 0.08401264304234261,
+     "lumped_reference_far": 0.16415322151221182
+    }
+   }
+  ]
+ },
+ "impedance": {
+  "seconds": 124.9875173270002,
+  "ports": 30,
+  "frequency_hz": 30000000.0,
+  "settings": {
+   "maximum_filaments": 1,
+   "relative_tolerance": 1e-06
+  }
+ },
+ "decision": {
+  "status": "experiment, not adopted",
+  "criteria": {
+   "largest_error": 0.05,
+   "share_of_one_impedance_frequency": 0.1
+  },
+  "largest_error": 0.03049898104945814,
+  "share_of_one_impedance_frequency": 0.05105542900180421,
+  "meets_criteria": true
+ },
+ "environment": {
+  "accuracy": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-26T20:04:46+00:00"
+  },
+  "board": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-26T20:01:42+00:00"
+  },
+  "reference": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-26T20:04:38+00:00"
+  },
+  "lumped": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-26T20:01:48+00:00"
+  },
+  "impedance": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-26T20:03:53+00:00"
+  }
+ }
+}
