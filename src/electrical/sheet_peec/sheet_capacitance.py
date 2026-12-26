@@ -358,13 +358,17 @@ class SheetPotentialOperator:
             return np.zeros_like(np.asarray(charges, dtype=np.float64))
         return self._convolve(charges, self._loss_spectra)
 
-    def near_inverse(self, cells: np.ndarray, radius_cells: int = 1) -> sp.csr_matrix:
-        """A sparse approximation of ``P^-1`` over ``cells`` (``(n, 3)`` of sheet, row, column).
+    def near_factor(self, cells: np.ndarray, radius_cells: int = 1) -> sp.csr_matrix:
+        """A sparse ``G`` with ``G^T G`` close to ``P^-1`` over ``cells`` (``(n, 3)`` of sheet, row, column).
 
-        ``P`` is inverted over each cell's neighbourhood -- every sheet,
-        ``radius_cells`` around -- and the cell's own row kept, symmetrised.
-        The charge of a cell held at a potential among grounded neighbours is
-        local (facing planes screen one another), so little is lost.
+        A factorised sparse approximate inverse (Kolotilina and Yeremin
+        1993).  The charge of a cell held at a potential among grounded
+        neighbours is local, so each row of ``G`` looks at the cell's
+        neighbourhood alone -- every sheet, ``radius_cells`` around, and of
+        those the cells that come before it by sheet, row and column.  Over
+        them ``P = L L^T`` and the row is the last one of ``L^-1``.  ``G^T G``
+        is positive definite whatever was left out; the plain inverse over
+        the same neighbourhoods, symmetrised, is not once foils stack up.
         """
         rows, cols = self.shape
         sheets = len(self)
@@ -376,6 +380,8 @@ class SheetPotentialOperator:
         span = range(-radius, radius + 1)
         slots = np.array([(s, dr, dc) for s in range(sheets) for dr in span for dc in span], dtype=np.int64)
         neighbour = place[slots[:, 0][None, :], cells[:, 1:2] + radius + slots[:, 1][None, :], cells[:, 2:3] + radius + slots[:, 2][None, :]]
+        own = np.flatnonzero((slots[:, 1] == 0) & (slots[:, 2] == 0))[cells[:, 0]]       # the cell's slot, by its sheet
+        neighbour[np.arange(len(slots))[None, :] > own[:, None]] = -1
         row_gap = np.minimum(np.abs(slots[:, 1][:, None] - slots[:, 1][None, :]), rows - 1)
         col_gap = np.minimum(np.abs(slots[:, 2][:, None] - slots[:, 2][None, :]), cols - 1)
         whole = np.empty((len(slots), len(slots)))
@@ -383,7 +389,6 @@ class SheetPotentialOperator:
             for j in range(len(slots)):
                 a, b = sorted((int(slots[i, 0]), int(slots[j, 0])))
                 whole[i, j] = self.tables[(a, b)][row_gap[i, j], col_gap[i, j]]
-        centre = np.flatnonzero((slots[:, 1] == 0) & (slots[:, 2] == 0))        # by sheet
         patterns, kind = np.unique(np.packbits(neighbour >= 0, axis=1), axis=0, return_inverse=True)
         kind = kind.reshape(-1)
         order = np.argsort(kind, kind="stable")
@@ -391,14 +396,14 @@ class SheetPotentialOperator:
         parts_i, parts_j, parts_v = [], [], []
         for k in range(len(patterns)):
             members = order[bounds[k] : bounds[k + 1]]
-            present = np.flatnonzero(neighbour[members[0]] >= 0)
-            inverse = np.linalg.inv(whole[np.ix_(present, present)])
-            own = np.searchsorted(present, centre[cells[members, 0]])
+            present = np.flatnonzero(neighbour[members[0]] >= 0)            # the cell itself is the last of them
+            last = np.zeros(len(present))
+            last[-1] = 1.0
+            column = np.linalg.solve(whole[np.ix_(present, present)], last)
             parts_i.append(np.repeat(members, len(present)))
             parts_j.append(neighbour[np.ix_(members, present)].reshape(-1))
-            parts_v.append(inverse[own].reshape(-1))
-        matrix = sp.csr_matrix((np.concatenate(parts_v), (np.concatenate(parts_i), np.concatenate(parts_j))), shape=(count, count))
-        return ((matrix + matrix.T) * 0.5).tocsr()
+            parts_v.append(np.tile(column / math.sqrt(column[-1]), len(members)))
+        return sp.csr_matrix((np.concatenate(parts_v), (np.concatenate(parts_i), np.concatenate(parts_j))), shape=(count, count))
 
 
 @dataclass(frozen=True)
@@ -555,9 +560,10 @@ def capacitance_matrix(
         grid[:, sheet, row, col] = charge
         return grid
 
-    near = operator.near_inverse(places.cells)
+    factor = operator.near_factor(places.cells)
+    transposed = factor.T.tocsr()
     charge, iterations, residual = _conjugate_gradients(
-        lambda q: operator.apply(spread(q))[:, sheet, row, col], lambda r: (near @ r.T).T, held, tolerance, max_iterations
+        lambda q: operator.apply(spread(q))[:, sheet, row, col], lambda r: (transposed @ (factor @ r.T)).T, held, tolerance, max_iterations
     )
     if residual > tolerance:
         raise RuntimeError(f"the capacitance solve stopped at a residual of {residual:.1e} after {iterations} iterations")
