@@ -271,6 +271,31 @@ def test_several_conductors_and_a_floating_island() -> None:
         whole.floating(whole.names)
 
 
+@pytest.mark.parametrize("refinement", [1, 2])
+def test_a_four_layer_stack_against_a_dense_solve(refinement: int) -> None:
+    # eight charge sheets, the pairs of a foil 35 um apart under 0.25 mm cells: a local inverse of P,
+    # symmetrised, is indefinite here and conjugate gradients break down on it
+    pitch = 0.25e-3
+    stackup = SheetStackup(tuple(SheetLayer(n, z, COPPER) for n, z in (("F.Cu", 0.0), ("In1.Cu", -0.2e-3), ("In2.Cu", -1.4e-3), ("B.Cu", -1.6e-3))))
+    occupancy = np.ones((4, 9, 11), dtype=bool)
+    occupancy[0, :, 5] = occupancy[2, 4] = False
+    mesh = SheetMesh((9, 11), pitch, stackup, occupancy)
+    slab = BoardDielectric.between_outer_copper(stackup, 4.3)
+    result = capacitance_matrix(mesh, slab, refinement=refinement)
+    assert len(result.names) == 6 and result.iterations < 60
+    places = ChargeCells.of_mesh(mesh, refinement)
+    operator = SheetPotentialOperator((9 * refinement, 11 * refinement), pitch / refinement, places.sheet_z_m, slab)
+    sheet, row, col = places.cells.T
+    dense = np.empty((len(sheet), len(sheet)))
+    for (a, b), table in operator.tables.items():
+        for i, j in {(a, b), (b, a)}:
+            on, to = np.flatnonzero(sheet == i), np.flatnonzero(sheet == j)
+            dense[np.ix_(on, to)] = table[np.abs(row[on][:, None] - row[to]), np.abs(col[on][:, None] - col[to])]
+    assert np.linalg.eigvalsh(dense).min() > 0.0
+    held = (result.node_conductor[places.node][:, None] == np.arange(6)).astype(float)
+    np.testing.assert_allclose(result.c_f, held.T @ np.linalg.solve(dense, held), rtol=1e-6, atol=1e-9 * result.c_f.max())
+
+
 def test_a_via_makes_two_pieces_one_conductor_and_a_region_keeps_them_apart() -> None:
     stackup, occupancy = _three_traces()
     slab = BoardDielectric.between_outer_copper(stackup, 4.3)
