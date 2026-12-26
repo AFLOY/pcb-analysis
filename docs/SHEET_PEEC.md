@@ -1322,6 +1322,96 @@ GCC, 1.13 with AOCC) than the operator does (2.92 and 3.01 times).
 bit, the operator no slower at any thread budget, the solve faster and
 converged).
 
+## Capacitance between conductors (experiment, measured, `SHEET_CAPACITANCE_RESULTS.json`)
+
+**Status:** on `exp/sheet-capacitance`, not adopted. The impedance solve is
+unchanged and still carries no charge; this is a second, electrostatic solve
+over the same copper.
+
+`sheet_capacitance` solves `P q = v` for the charge on the copper, `P`
+Ruehli's coefficients of potential, and sums it per conductor into the
+Maxwell capacitance matrix.
+
+- **Charge sheets.** Every foil carries one at each face, whatever cuts its
+  thickness (`foil_faces`). `P` is one 2D convolution per pair of sheets.
+- **Dielectric.** `BoardDielectric` is a slab with air on both sides, or a
+  medium without end. The slab is a series of images (`images`), checked
+  against the layered boundary-value problem solved directly.
+- **Panels.** The mean of `1/r` over two square cells in closed form within
+  20 cells, `1/r` with the cells' second moments beyond.
+- **Solve.** Conjugate gradients on all conductors at once. The
+  preconditioner is a factorised sparse approximate inverse over 3 x 3 cells
+  of every sheet. A symmetrised local inverse was tried first and is
+  indefinite on four-layer copper, where CG broke down.
+- **Loss.** `loss_tangent` enters to first order, `q^T (dP) q`.
+- **Edges.** A uniform grid misses the charge crowding at the copper's edges
+  to first order in the cell. `extrapolate=True` solves on the mesh's cells
+  and on cells half as large and takes the limit; the contract does so by
+  default.
+
+`port-impedance-problem/v1` takes an optional `dielectric`
+(`relative_permittivity`, `loss_tangent`, and `bottom_z_mm` / `top_z_mm`,
+by default the outer foils' inner faces). `solve_port_capacitance_problem`
+names each piece of copper after the nets of its pads;
+`PortCapacitanceResult.parts()` are the branches `BoardNetwork` takes beside
+the copper's matrix. Copper without a port floats without net charge.
+
+Accuracy at 0.2 mm cells, capacitance per length:
+
+| Conductors | Reference | pF/m | Mesh cells | Extrapolated |
+|---|---|---:|---:|---:|
+| microstrip pair, 4.8 mm wide, 1.51 mm apart, slab | Hammerstad–Jensen | 146.6 | -0.5 % | +0.2 % |
+| microstrip pair, 1.2 mm wide, 1.51 mm apart, slab | Hammerstad–Jensen | 53.1 | -2.1 % | -0.1 % |
+| microstrip pair, 4.8 mm wide, 0.2 mm apart, slab | Hammerstad–Jensen | 945.1 | -0.6 % | -0.2 % |
+| coplanar pair, 1 mm wide, 0.2 mm apart, 71 um copper, no slab | 2D boundary elements, side walls included | 25.1 | -11.7 % | -3.0 % |
+| coplanar pair, 1 mm wide, 0.2 mm apart, 35 um copper, no slab | 2D boundary elements, side walls included | 23.3 | -9.6 % | -1.8 % |
+| stacked pair, 1 mm wide, 0.2 mm apart, 71 um copper, no slab | 2D boundary elements, side walls included | 60.1 | -4.2 % | -1.5 % |
+| stacked pair, 4.8 mm wide, 0.2 mm apart, 35 um copper, no slab | 2D boundary elements, side walls included | 231.1 | -0.9 % | -0.3 % |
+
+Cost on the four-layer boost stage of `port_impedance_scale_benchmark.py`
+(28,195 cells at 0.25 mm, 5 pieces of copper, AMD Ryzen 7 9700X 8-Core Processor, 8 threads):
+0.9 s and 37 iterations on the mesh's cells, 6.4 s and 91
+extrapolated. One frequency (30 MHz) of the same board's 30-port
+impedance (one filament, edge strands, tolerance 1e-6) takes 125 s, so the
+capacitance adds 5.1 % of one frequency. Branches in pF, beside cells of a half
+and a quarter extrapolated (44 s):
+
+| Branch | Mesh cells | Extrapolated | Finer cells |
+|---|---:|---:|---:|
+| VIN – PGND | 31.077 | 31.484 | 31.554 |
+| VIN – VOUT | 0.032 | 0.033 | 0.033 |
+| VIN – SW | 0.080 | 0.096 | 0.098 |
+| PGND – VOUT | 44.382 | 44.943 | 45.041 |
+| PGND – SW | 13.142 | 13.245 | 13.266 |
+| VOUT – SW | 0.082 | 0.097 | 0.099 |
+
+The largest change against the finer cells is 17.6 % on the mesh's cells and
+2.0 % extrapolated, both on a branch of neighbouring pours one cell apart.
+
+**Where lumping stops.** The branches hang on the conductors' reference
+pads. A 40 mm strip pair (6.01 pF) against the transmission line of
+the same R, L and C, error of the input impedance:
+
+| MHz | Length (rad) | Open, reference near | Open, reference far | Shorted, reference near | Shorted, reference far | Shorted, no capacitance |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.002 | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 0.0 % |
+| 30 | 0.048 | 0.1 % | 0.2 % | 0.2 % | 0.1 % | 0.1 % |
+| 100 | 0.160 | 0.9 % | 1.7 % | 1.7 % | 0.8 % | 0.8 % |
+| 200 | 0.319 | 3.5 % | 7.0 % | 7.5 % | 3.4 % | 3.4 % |
+| 300 | 0.478 | 8.4 % | 16.4 % | 19.6 % | 7.8 % | 7.8 % |
+
+Between nets at different potentials the branches do what is expected of
+them while the board is short. Within a loop closed at its far end they do
+not: hung at the near end they overstate the capacitance's effect and are
+worse than leaving it out, hung at the short they do nothing. A loop's own
+resonance needs the charge in the solve, or the capacitance spread over the
+pads.
+
+Not modelled: charge on via barrels, solder mask, layers of different
+permittivity (`dielectric_from_kicad_stackup` takes them in series and
+reports the spread), graded grids (refused), CUDA. A cell partly covered by
+copper (`copper_faces_by_layer`) counts as covered.
+
 ## What is not done
 
 - The barrel's partial self inductance is taken as a given scalar. Nothing

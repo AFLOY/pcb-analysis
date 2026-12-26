@@ -130,6 +130,10 @@ reduction that merged the parts would lose it.
     in `log f`; it refuses outside its table
   - `Tie`: an ideal connection, solved as a 0 V branch so its current is
     reported
+  - `DielectricCapacitance` (experiment): the capacitance between two
+    conductors with its dielectric's loss, `Y = ω (loss + jC)`; the branches
+    of `PortCapacitanceResult.parts()` (docs/SHEET_PEEC.md, "Capacitance
+    between conductors", with where lumping them stops)
 - `CurrentSource` (for example a switch's current spectrum) and
   `VoltageSource` are given as phasors per frequency.  A voltage source's
   current is a result.
