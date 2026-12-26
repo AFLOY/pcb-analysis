@@ -133,7 +133,8 @@ reduction that merged the parts would lose it.
   - `DielectricCapacitance` (experiment): the capacitance between two
     conductors with its dielectric's loss, `Y = ω (loss + jC)`; the branches
     of `PortCapacitanceResult.parts()` (docs/SHEET_PEEC.md, "Capacitance
-    between conductors", with where lumping them stops)
+    between conductors"). Between the pads of one conductor it may be
+    negative; the branches together store and dissipate energy
 - `CurrentSource` (for example a switch's current spectrum) and
   `VoltageSource` are given as phasors per frequency.  A voltage source's
   current is a result.

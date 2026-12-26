@@ -1354,7 +1354,9 @@ Maxwell capacitance matrix.
 by default the outer foils' inner faces). `solve_port_capacitance_problem`
 names each piece of copper after the nets of its pads;
 `PortCapacitanceResult.parts()` are the branches `BoardNetwork` takes beside
-the copper's matrix. Copper without a port floats without net charge.
+the copper's matrix. Copper without a port floats without net charge. The
+matrix is `Q^T V + V^T Q - Q^T P Q`, second order in the charges' error, so
+the contract solves them to 1e-5.
 
 Accuracy at 0.2 mm cells, capacitance per length:
 
@@ -1370,11 +1372,11 @@ Accuracy at 0.2 mm cells, capacitance per length:
 
 Cost on the four-layer boost stage of `port_impedance_scale_benchmark.py`
 (28,195 cells at 0.25 mm, 5 pieces of copper, AMD Ryzen 7 9700X 8-Core Processor, 8 threads):
-0.9 s and 37 iterations on the mesh's cells, 6.4 s and 91
+0.7 s and 26 iterations on the mesh's cells, 4.6 s and 63
 extrapolated. One frequency (30 MHz) of the same board's 30-port
 impedance (one filament, edge strands, tolerance 1e-6) takes 125 s, so the
-capacitance adds 5.1 % of one frequency. Branches in pF, beside cells of a half
-and a quarter extrapolated (44 s):
+capacitance adds 3.7 % of one frequency. Branches in pF, beside cells of a half
+and a quarter extrapolated (31 s):
 
 | Branch | Mesh cells | Extrapolated | Finer cells |
 |---|---:|---:|---:|
@@ -1388,24 +1390,71 @@ and a quarter extrapolated (44 s):
 The largest change against the finer cells is 17.6 % on the mesh's cells and
 2.0 % extrapolated, both on a branch of neighbouring pours one cell apart.
 
-**Where lumping stops.** The branches hang on the conductors' reference
-pads. A 40 mm strip pair (6.01 pF) against the transmission line of
-the same R, L and C, error of the input impedance:
+### Where the branches hang
 
-| MHz | Length (rad) | Open, reference near | Open, reference far | Shorted, reference near | Shorted, reference far | Shorted, no capacitance |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 0.002 | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 0.0 % |
-| 30 | 0.048 | 0.1 % | 0.2 % | 0.2 % | 0.1 % | 0.1 % |
-| 100 | 0.160 | 0.9 % | 1.7 % | 1.7 % | 0.8 % | 0.8 % |
-| 200 | 0.319 | 3.5 % | 7.0 % | 7.5 % | 3.4 % | 3.4 % |
-| 300 | 0.478 | 8.4 % | 16.4 % | 19.6 % | 7.8 % | 7.8 % |
+Alone, the capacitance between two conductors joins their reference pads.
+Given the impedance result of the same problem
+(`solve_port_capacitance_problem(..., impedance=...)`, that solve with
+`keep_solutions=True`), it is divided between all the pads:
 
-Between nets at different potentials the branches do what is expected of
-them while the board is short. Within a loop closed at its far end they do
-not: hung at the near end they overstate the capacitance's effect and are
-worse than leaving it out, hung at the short they do nothing. A loop's own
-resonance needs the charge in the solve, or the capacitance spread over the
-pads.
+    C_pq = w_p^T P^-1 w_q
+
+`w_p` (`pad_weights`) is the copper's potential with pad `p` at 1 V and the
+others at 0, read off the port solves with no further field solve. The
+weights over a conductor sum to one, so the pads' matrix adds up to the
+conductors'. This is the first-order term of the charge in the AC equations.
+The weights are taken at the highest solved frequency, their real part, and
+used at all: once the inductance outweighs the resistance they no longer
+move, and the capacitance is one constant matrix that a SPICE netlist could
+hold. Some branches between pads of one conductor are negative; together they
+store energy.
+
+A 40 mm strip pair (6.01 pF) against the transmission line of the same R,
+L and C, error of the input impedance (near, far: the end of the reference
+pads):
+
+| MHz | Length (rad) | Open, near | Open, far | Open, divided | Shorted, no capacitance | Shorted, near | Shorted, far | Shorted, divided |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.002 | 0.0 % | 0.0 % | 0.00 % | 0.0 % | 0.0 % | 0.0 % | 0.00 % |
+| 30 | 0.048 | 0.1 % | 0.2 % | 0.02 % | 0.1 % | 0.2 % | 0.1 % | 0.00 % |
+| 100 | 0.160 | 0.9 % | 1.7 % | 0.21 % | 0.8 % | 1.7 % | 0.8 % | 0.02 % |
+| 200 | 0.319 | 3.5 % | 7.0 % | 0.88 % | 3.4 % | 7.5 % | 3.4 % | 0.06 % |
+| 300 | 0.478 | 8.4 % | 16.4 % | 2.06 % | 7.8 % | 19.6 % | 7.8 % | 0.08 % |
+
+A power stage (915 cells of 0.8 mm: VIN and SW pours and a sense trace over a
+PGND plane) against the same mesh solved with the charge an unknown of the AC
+equations. Loop: the impedance from SW to PGND at the switch, shorted at the
+other end. Sense: what a volt on SW leaves on the sense trace over 1 kohm.
+
+| Gap (mm) | MHz | Loop, reference pads | Loop, DC weights | Loop, impedance weights | Sense, reference pads | Sense, DC weights | Sense, impedance weights |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.2 | 30 | 0.01 % | 0.06 % | 0.00 % | 23.51 % | 4.98 % | 0.25 % |
+| 0.2 | 100 | 0.18 % | 0.70 % | 0.00 % | 185.10 % | 38.13 % | 2.12 % |
+| 0.2 | 200 | 1.71 % | 2.94 % | 0.02 % | 111.69 % | 20.93 % | 1.42 % |
+| 0.2 | 300 | 10.38 % | 7.29 % | 0.10 % | 104.05 % | 15.47 % | 1.62 % |
+| 1.51 | 30 | 0.02 % | 0.01 % | 0.00 % | 0.15 % | 0.03 % | 0.00 % |
+| 1.51 | 100 | 0.22 % | 0.07 % | 0.00 % | 1.79 % | 0.27 % | 0.07 % |
+| 1.51 | 200 | 0.93 % | 0.28 % | 0.00 % | 7.96 % | 1.03 % | 0.36 % |
+| 1.51 | 300 | 2.29 % | 0.63 % | 0.01 % | 20.92 % | 2.45 % | 1.01 % |
+
+- **Reference pads** are right while the copper's own drop does not matter. In
+  a loop closed at its far end they are worse than no capacitance at all when
+  hung at the near end, and at 0.2 mm the coupling into a neighbouring trace
+  is wrong by more than its own size at 100 MHz.
+- **DC weights** (measured, not adopted; in the experiment script only) need
+  no impedance solve, but a direct current spreads over a plane where the
+  return at frequency stays under the trace: at 0.2 mm the loop is worse than
+  on the reference pads up to 200 MHz.
+- **Impedance weights** are what `impedance=` uses.
+
+On the four-layer boost stage the division takes 35 distributions and
+561 branches: 3.6 s on the mesh's cells, 28 s extrapolated, 22.2 % of one
+frequency of the impedance. That is over the 10 % set for the capacitance beforehand
+(not met; met by the conductors' matrix alone). It is paid once, whatever the number
+of frequencies.
+
+What stays: the board has to be short against the wavelength. An intermediate
+pad on a long conductor, made a port, shortens the sections.
 
 Not modelled: charge on via barrels, solder mask, layers of different
 permittivity (`dielectric_from_kicad_stackup` takes them in series and
