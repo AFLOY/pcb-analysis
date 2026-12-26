@@ -38,6 +38,12 @@ from .sheet_inductance import (
     mutual_partial_inductance,
     self_partial_inductance,
 )
+from .port_capacitance_contract import (
+    PORT_CAPACITANCE_RESULT_SCHEMA,
+    ConductorPads,
+    PortCapacitanceResult,
+    solve_port_capacitance_problem,
+)
 from .port_impedance_contract import (
     PORT_IMPEDANCE_PROBLEM_SCHEMA,
     PORT_IMPEDANCE_RESULT_SCHEMA,
@@ -73,6 +79,10 @@ from .skin_filaments import skin_depth_m
 from .skin_screen import LayerSkin, classify_layer_thickness
 
 __all__ = [
+    "PORT_CAPACITANCE_RESULT_SCHEMA",
+    "ConductorPads",
+    "PortCapacitanceResult",
+    "solve_port_capacitance_problem",
     "PORT_IMPEDANCE_PROBLEM_SCHEMA",
     "PORT_IMPEDANCE_RESULT_SCHEMA",
     "PortImpedanceProblem",
