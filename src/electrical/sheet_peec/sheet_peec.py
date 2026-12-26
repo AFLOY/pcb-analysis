@@ -1817,9 +1817,41 @@ def _branch_layers(mesh: SheetMesh) -> np.ndarray:
     return layers
 
 
+def _branch_places(mesh: SheetMesh) -> np.ndarray:
+    """A number for every branch's direction and cell, in mesh order: equal where only the layer differs.
+
+    The skin filaments of a cut layer share one, as do the strands of a cut
+    edge branch and the barrels stacked in one hole.
+    """
+
+    rows, cols = mesh.shape
+    cells = [
+        kind * rows * cols + np.asarray(group, dtype=np.int64).reshape(-1, 3) @ np.array([0, cols, 1])
+        for kind, group in enumerate(
+            (mesh.branch_x, mesh.branch_y, [(0, via.row, via.col) for via in mesh.via_branches])
+        )
+    ]
+    places = np.concatenate(cells)
+    strands = getattr(mesh, "strands", None)
+    if strands is not None:
+        places = np.concatenate([places, places[strands.extra_parent]])
+    return places
+
+
 def _conductor_of_layer(name: str) -> str:
     """The copper layer a stackup layer belongs to: ``F.Cu#3``, a skin filament, is ``F.Cu``."""
     return str(name).split("#", 1)[0]
+
+
+# The share of its coupling to the next cells a branch keeps in the near
+# preconditioner.  Whole (1.0), the near inductance is not a definite matrix:
+# cut one cell away, what is left of a sheet's couplings outweighs the self
+# terms in currents that alternate from cell to cell, and where the
+# resistance does not cover that (a wide pour, fine cells, tens of MHz) GMRES
+# stalls.  0.5 to 0.7 give the same iterations to within a few, 0.6 is the
+# middle (docs/SHEET_NEAR_COUPLING_RESULTS.json).  The operator, and with it
+# the solution, does not depend on it.
+NEAR_COUPLING_SCALE = 0.6
 
 
 def _near_impedance(
@@ -1837,6 +1869,12 @@ def _near_impedance(
     1e-6) dropping it cut GMRES from 211 to 135 iterations and the time in
     the preconditioner from 195 s to 43 s (the solve from 264 s to 73 s),
     the loop inductance unchanged to 1e-6 of itself.
+
+    Of the couplings kept, those to another cell are scaled by
+    ``NEAR_COUPLING_SCALE``.  Those within a cell -- a cut layer's filaments,
+    a cut branch's strands, a hole's barrels -- stay whole: they are as strong
+    as the self terms, and scaled with the rest a strip pair of cut layers
+    took 168 iterations instead of 25.
     """
 
     near = operator.near_inductance(mesh)
@@ -1866,7 +1904,10 @@ def _near_impedance(
     sheet = np.asarray([sheet_ids[name] for name in parent[:-1]] + [-1], dtype=np.int64)
     layer = sheet[_branch_layers(mesh)]
     same = layer[near.row] == layer[near.col]
-    near = sp.csr_matrix((near.data[same], (near.row[same], near.col[same])), shape=near.shape)
+    row, col = near.row[same], near.col[same]
+    place = _branch_places(mesh)
+    kept = np.where(place[row] == place[col], near.data[same], NEAR_COUPLING_SCALE * near.data[same])
+    near = sp.csr_matrix((kept, (row, col)), shape=near.shape)
     active_index = np.flatnonzero(active_branches)
     near = near[active_index][:, active_index]
     local = sp.diags(resistance[active_branches])

@@ -22,6 +22,7 @@ import scipy.sparse as sp
 
 from .sheet_operator import SheetInductanceOperator
 from .sheet_peec import (
+    NEAR_COUPLING_SCALE,
     _conductor_of_layer,
     branch_impedances,
     face_coupling,
@@ -155,7 +156,8 @@ def device_quasi_definite_near(
 
     The near matrix of the CUDA solve was assembled on the host: the near
     inductance read off the convolution tables, filtered to one copper layer
-    (a cut layer's filaments together), cut to the active branches, made
+    (a cut layer's filaments together), its couplings between cells scaled
+    (``NEAR_COUPLING_SCALE``), cut to the active branches, made
     ``R + j omega L`` and stacked with the incidence.  On a 0.2 mm hot loop
     with its planes cut into filaments that took 9.4 s on a Colab A100 host.
     Here only the few table values the near radius reaches are read on the
@@ -222,6 +224,8 @@ def device_quasi_definite_near(
                     values = np.array(
                         [table_of(lvl, other)[dr % padded_rows, dc % padded_cols] for lvl in range(levels_count)]
                     )
+                    if (dr, dc) != (0, 0):  # another cell: scaled as on the host
+                        values = NEAR_COUPLING_SCALE * values
                     slots.append((other, dr, dc, reaches, values))
         groups.append((sources, number, active_lookup, slots))
 
