@@ -15,9 +15,16 @@ piece of copper (:func:`~electrical.sheet_peec.sheet_capacitance.capacitance_mat
 each named after the nets of its pads, and
 :meth:`PortCapacitanceResult.parts` the branches a
 :class:`~electrical.port_network.BoardNetwork` takes beside the copper's
-impedance matrix.  The branches are lumped: each joins the reference pads of
-two conductors, so a conductor's own voltage drop does not act on them, and
-the board has to be short against the wavelength.
+impedance matrix.
+
+Where the branches hang is a choice.  Alone, the capacitance between two
+conductors joins their reference pads: right between nets, wrong within a
+loop, whose voltage falls along the copper.  Given the impedance result of the
+same problem, solved with ``keep_solutions``, the capacitance is divided
+between all the pads by the potentials that solve found
+(:func:`~electrical.sheet_peec.sheet_capacitance.pad_weights`), which is right
+to first order in it.  Either way the board has to be short against the
+wavelength.
 
 Copper that carries no port is left floating without net charge; it hands the
 field on between its neighbours.  The capacitance does not depend on
@@ -35,10 +42,11 @@ import numpy as np
 
 from electrical.port_network import DielectricCapacitance, Part
 
-from .port_impedance_contract import PortImpedanceProblem
-from .sheet_capacitance import SheetCapacitance, capacitance_matrix, conductor_labels
+from .port_impedance_contract import PortImpedanceProblem, PortImpedanceResult, _port_pads
+from .sheet_capacitance import SheetCapacitance, capacitance_matrix, conductor_labels, pad_weights
 from .sheet_operator import SheetLayer, SheetStackup
-from .sheet_peec import SheetMesh, ViaBranch
+from .sheet_peec import SheetMesh, ViaBranch, _conductor_of_layer
+from .sheet_ports import _pad_nodes
 
 PORT_CAPACITANCE_RESULT_SCHEMA = "port-capacitance-result/v1"
 
@@ -60,16 +68,36 @@ class PortCapacitanceResult:
     capacitance: SheetCapacitance
     """Every piece of copper, floating ones included, potentials against infinity."""
     metrics: dict[str, Any] = field(default_factory=dict)
+    pads: SheetCapacitance | None = None
+    """The same copper divided between its port and reference pads, floating copper beside them."""
 
     def between_conductors(self) -> SheetCapacitance:
         """The matrix of the conductors with ports: the others floating, and no net charge on the board."""
         return self.capacitance.floating([c.name for c in self.conductors if c.reference is None]).isolated()
 
-    def parts(self, prefix: str = "Cpar", minimum_f: float = 0.0) -> tuple[Part, ...]:
-        """One branch per pair of conductors with ports, between their reference pads.
+    def between_pads(self) -> SheetCapacitance:
+        """The matrix of the port and reference pads: floating copper eliminated, no net charge on the board."""
+        if self.pads is None:
+            raise ValueError("the capacitance was not divided between the pads; solve with the impedance's result")
+        ports = {pad for c in self.conductors if c.reference is not None for pad in c.pads}
+        return self.pads.floating([name for name in self.pads.names if name not in ports]).isolated()
 
-        ``minimum_f`` leaves out the branches below it.
+    def parts(self, prefix: str = "Cpar", minimum_f: float = 0.0) -> tuple[Part, ...]:
+        """The branches of the capacitance for a ``BoardNetwork``.
+
+        One per pair of pads where the capacitance was divided between them,
+        else one per pair of conductors with ports, between their reference
+        pads.  ``minimum_f`` leaves out the branches smaller than it.
+        Between pads some are negative, and only all of them together are a
+        capacitance: leaving out the small ones is an approximation.
         """
+        if self.pads is not None:
+            matrix = self.between_pads()
+            return tuple(
+                Part(f"{prefix}:{a}|{b}", a, b, DielectricCapacitance(-float(matrix.c_f[i, j]), -float(matrix.loss_f[i, j])))
+                for i, a in enumerate(matrix.names) for j, b in enumerate(matrix.names)
+                if i < j and abs(matrix.c_f[i, j]) > max(0.0, float(minimum_f))
+            )
         matrix = self.between_conductors()
         reference = {c.name: c.reference for c in self.conductors}
         parts = []
@@ -91,6 +119,8 @@ class PortCapacitanceResult:
             "conductors": [{"name": c.name, "pads": list(c.pads), "reference": c.reference} for c in self.conductors],
             "c_f": self.capacitance.c_f.tolist(),
             "loss_f": self.capacitance.loss_f.tolist(),
+            "between_pads": None if self.pads is None else {
+                "names": list(self.pads.names), "c_f": self.pads.c_f.tolist(), "loss_f": self.pads.loss_f.tolist()},
             "metrics": self.metrics,
         }
 
@@ -105,8 +135,11 @@ class PortCapacitanceResult:
         c, loss = np.asarray(value["c_f"], dtype=float), np.asarray(value["loss_f"], dtype=float)
         if c.shape != (len(conductors),) * 2 or loss.shape != c.shape:
             raise ValueError("a capacitance matrix does not match the conductors")
+        divided = value.get("between_pads")
+        pads = None if divided is None else SheetCapacitance(
+            tuple(str(n) for n in divided["names"]), np.asarray(divided["c_f"], dtype=float), np.asarray(divided["loss_f"], dtype=float))
         return cls(str(value["name"]), conductors, SheetCapacitance(tuple(k.name for k in conductors), c, loss),
-                   dict(value.get("metrics") or {}))
+                   dict(value.get("metrics") or {}), pads)
 
 
 def _conductor_mesh(problem: PortImpedanceProblem) -> SheetMesh:
@@ -167,12 +200,62 @@ def _name_conductors(problem: PortImpedanceProblem, mesh: SheetMesh) -> tuple[Co
     return tuple(named)
 
 
+def _pad_distributions(
+    problem: PortImpedanceProblem, impedance: PortImpedanceResult, base: SheetMesh, conductors: tuple[ConductorPads, ...],
+) -> tuple[SheetMesh, tuple[str, ...], np.ndarray, np.ndarray, float]:
+    """The potentials of the impedance's own mesh that divide its charge between the pads.
+
+    ``(mesh, names, potentials, conductor of each column, frequency)``: the
+    pads' weights at the highest solved frequency, and 1 V on every piece of
+    copper without a port.
+    """
+    if impedance.meshes is None or impedance.impedances[-1].solutions is None:
+        raise ValueError("the impedance's solutions were not kept; solve with keep_solutions=True")
+    if dict(impedance.references) != problem.port_groups():
+        raise ValueError("the impedance is not of this problem's ports")
+    solved, mesh = impedance.impedances[-1], impedance.meshes[-1]
+    if not all(solved.converged):
+        raise ValueError(f"the impedance did not converge at {solved.frequency_hz:g} Hz, which the pads' weights come from")
+    layers: dict[str, list[int]] = {}
+    for index, layer in enumerate(mesh.stackup.layers):
+        layers.setdefault(_conductor_of_layer(layer.name), []).append(index)
+    pads = {pad.name: _pad_nodes(mesh, pad) for pad in _port_pads(problem, {name: tuple(on) for name, on in layers.items()})}
+    names, weights = pad_weights(mesh, solved, pads)
+    # the conductors of that mesh by the names the copper was given on its own
+    count, labels = conductor_labels(mesh)
+    _, base_labels = conductor_labels(base)
+    base_layer = {layer.name: index for index, layer in enumerate(base.stackup.layers)}
+    a_cell_of = {int(labels[node]): cell for cell, node in mesh.node_index.items()}
+    piece = []
+    for k in range(count):
+        layer, row, col = a_cell_of[k]
+        name = _conductor_of_layer(mesh.stackup.layers[layer].name)
+        piece.append(int(base_labels[base.node_index[(base_layer[name], row, col)]]))
+    if sorted(piece) != list(range(len(conductors))):
+        raise ValueError("the impedance is not of this problem's copper")
+    floating = [k for k in range(count) if conductors[piece[k]].reference is None]
+    of = [piece[labels[pads[name][0]]] for name in names] + [piece[k] for k in floating]
+    potentials = np.column_stack([weights, *((labels == k).astype(float) for k in floating)])
+    return (mesh, (*names, *(f"floating:{conductors[piece[k]].name}" for k in floating)), potentials,
+            np.asarray(of, dtype=np.int64), solved.frequency_hz)
+
+
 def solve_port_capacitance_problem(
-    value: Mapping[str, Any] | PortImpedanceProblem, settings: Mapping[str, Any] | None = None
+    value: Mapping[str, Any] | PortImpedanceProblem,
+    settings: Mapping[str, Any] | None = None,
+    *,
+    impedance: PortImpedanceResult | None = None,
 ) -> PortCapacitanceResult:
     """The capacitance matrix of the copper of ``port-impedance-problem/v1`` with a ``dielectric``.
 
-    Settings: ``capacitance_tolerance`` (1e-8), ``capacitance_iterations``
+    ``impedance`` (the same problem's ``solve_port_impedance_problem`` with
+    ``keep_solutions=True``) divides the capacitance between the pads, by the
+    copper's potentials at the highest frequency solved; the matrix itself
+    stays independent of frequency.  That frequency should have the
+    inductance above the resistance, a few megahertz for 35 um copper.
+
+    Settings: ``capacitance_tolerance`` (1e-5, the residual's; the matrix is
+    second order in it), ``capacitance_iterations``
     (500), ``capacitance_refinement`` (1, the charge cells along a mesh cell)
     and ``capacitance_extrapolate`` (true: the limit of that charge grid and
     one twice as fine).  Other keys are the impedance solve's and are not read.
@@ -186,12 +269,21 @@ def solve_port_capacitance_problem(
     conductors = _name_conductors(problem, mesh)
     refinement = int(settings.get("capacitance_refinement", 1))
     extrapolate = bool(settings.get("capacitance_extrapolate", True))
-    matrix = capacitance_matrix(
-        mesh, problem.dielectric,
-        tolerance=float(settings.get("capacitance_tolerance", 1e-8)),
-        max_iterations=int(settings.get("capacitance_iterations", 500)),
-        refinement=refinement, extrapolate=extrapolate,
-    ).named([c.name for c in conductors])
+    options: dict[str, Any] = {
+        "tolerance": float(settings.get("capacitance_tolerance", 1e-5)),
+        "max_iterations": int(settings.get("capacitance_iterations", 500)),
+        "refinement": refinement, "extrapolate": extrapolate,
+    }
+    pads, frequency = None, None
+    if impedance is None:
+        matrix = capacitance_matrix(mesh, problem.dielectric, **options).named([c.name for c in conductors])
+    else:
+        solved_mesh, names, potentials, of, frequency = _pad_distributions(problem, impedance, mesh, conductors)
+        pads = capacitance_matrix(solved_mesh, problem.dielectric, potentials=potentials, names=names, **options)
+        # the weights over a conductor sum to one, so its pads' columns sum to the conductor's own
+        gather = (of[:, None] == np.arange(len(conductors))).astype(float)
+        matrix = SheetCapacitance(tuple(c.name for c in conductors), gather.T @ pads.c_f @ gather, gather.T @ pads.loss_f @ gather,
+                                  pads.iterations, pads.residual)
     dielectric = problem.dielectric
     return PortCapacitanceResult(problem.name, conductors, matrix, {
         "nodes": int(mesh.node_count),
@@ -206,8 +298,9 @@ def solve_port_capacitance_problem(
             "bottom_z_mm": None if dielectric.bottom_z_m is None else dielectric.bottom_z_m * 1e3,
             "top_z_mm": None if dielectric.top_z_m is None else dielectric.top_z_m * 1e3,
         },
+        "divided_between_pads_at_hz": frequency,
         "seconds": time.perf_counter() - started,
-    })
+    }, pads)
 
 
 __all__ = ["PORT_CAPACITANCE_RESULT_SCHEMA", "ConductorPads", "PortCapacitanceResult", "solve_port_capacitance_problem"]

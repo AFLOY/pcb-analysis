@@ -41,7 +41,7 @@ from __future__ import annotations
 import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import scipy.fft
@@ -53,6 +53,7 @@ from electrical.threads import thread_budget
 from .sheet_inductance import VACUUM_PERMEABILITY
 from .sheet_operator import SheetStackup
 from .sheet_peec import SheetMesh, _conductor_of_layer
+from .sheet_ports import SheetPortImpedance
 
 SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 VACUUM_PERMITTIVITY = 1.0 / (VACUUM_PERMEABILITY * SPEED_OF_LIGHT_M_PER_S**2)
@@ -65,6 +66,9 @@ PANEL_NEAR_RADIUS_CELLS = 20
 
 # Images are summed until the weight of the next is below this.
 IMAGE_TOLERANCE = 1e-9
+
+# Right-hand sides solved side by side: what bounds the memory of a matrix over many pads.
+_LOCKSTEP_COLUMNS = 8
 
 # Rows of the spectra multiplied at a time, and by one thread.
 _MIX_ROWS = 16
@@ -519,6 +523,58 @@ def conductor_labels(mesh: SheetMesh) -> tuple[int, np.ndarray]:
     return int(count), labels
 
 
+def pad_weights(
+    mesh: SheetMesh, impedance: SheetPortImpedance, pads: Mapping[str, Sequence[int]]
+) -> tuple[tuple[str, ...], np.ndarray]:
+    """How the copper's potential follows its pads', from a port solve on ``mesh`` that kept its solutions.
+
+    ``(names, weights)``: a column per port and per reference pad, a row per
+    node: the node's potential with that pad at 1 V and the others at 0, the
+    copper alone, no charge.  With ``U`` the potentials over the conductor's
+    reference pad for 1 A into each port, the ports' columns are ``U Z^-1``
+    and the reference's one less their sum over its conductor.  Driving the
+    copper with ``j omega W^T P^-1 W`` between its pads is then right to first
+    order in the capacitance: the charge the solve left out, taken at the
+    potentials it found.
+
+    Only the real part is returned.  Once the inductance outweighs the
+    resistance the weights stop depending on the frequency and their
+    imaginary part dies out with ``R / omega L``; below that the capacitance
+    does not matter much.  ``pads`` gives the nodes of every port and
+    reference pad.  On copper without a port the columns hold what the others
+    induce on it, over its mean.
+    """
+    if impedance.solutions is None:
+        raise ValueError("the port solutions were not kept; solve with keep_solutions=True")
+    count, labels = conductor_labels(mesh)
+    ports = impedance.ports
+    names = (*ports, *impedance.reference_pads)
+    missing = sorted(set(names) - set(pads))
+    if missing:
+        raise ValueError(f"pads without nodes: {missing}")
+    response = np.stack([solution.node_voltage for solution in impedance.solutions], axis=1)
+    if len(response) != mesh.node_count:
+        raise ValueError("the port solutions are not on this mesh")
+    reference_of: dict[int, str] = {}
+    for name in impedance.reference_pads:
+        on = {int(k) for k in labels[np.asarray(pads[name])]}
+        if len(on) != 1 or on & set(reference_of):
+            raise ValueError(f"reference pad {name} has to be the only one on one piece of copper")
+        reference_of[on.pop()] = name
+    for k in range(count):
+        on = labels == k
+        level = response[np.asarray(pads[reference_of[k]])] if k in reference_of else response[on]
+        response[on] -= level.mean(axis=0)
+    weights = np.zeros((mesh.node_count, len(names)))
+    weights[:, : len(ports)] = np.linalg.solve(impedance.z_ohm.T, response.T).T.real
+    of = np.array([labels[int(pads[port][0])] for port in ports])
+    for k, name in reference_of.items():
+        column = names.index(name)
+        # with the reference at 1 V and the conductor's ports at 0: 1 V everywhere, and the ports at -1 V over it
+        weights[:, column] = (labels == k) - weights[:, : len(ports)][:, of == k].sum(axis=1)
+    return names, weights
+
+
 def capacitance_matrix(
     mesh: SheetMesh,
     dielectric: BoardDielectric,
@@ -529,13 +585,21 @@ def capacitance_matrix(
     operator: SheetPotentialOperator | None = None,
     refinement: int = 1,
     extrapolate: bool = False,
+    potentials: np.ndarray | None = None,
+    names: Sequence[str] | None = None,
 ) -> SheetCapacitance:
     """The static capacitance matrix of every piece of copper in ``mesh``.
 
     Conductor ``j`` is held at 1 V and the others at 0; ``P q = v`` is solved
-    by conjugate gradients, all conductors side by side, and the charges
-    summed per conductor.  The energy a CG iterate misses is second order in
-    its error, so the matrix is far closer than ``tolerance`` on the residual.
+    by conjugate gradients, all conductors side by side.  The matrix is
+    ``Q^T V + V^T Q - Q^T P Q``, whose error is second order in the charges':
+    far closer than ``tolerance`` on the residual.
+
+    ``potentials`` replaces the conductors by other distributions, a column
+    per one over the mesh's nodes (volts, ``names`` for the columns): entry
+    ``[i, j]`` is ``v_i^T P^-1 v_j``, the charge distribution ``j`` draws
+    weighted with ``i``.  Copper that is not at one potential reduces to its
+    pads this way (:func:`pad_weights`).
 
     ``refinement`` cuts every mesh cell into that many charge cells a side.
     ``extrapolate`` solves at ``refinement`` and at twice it and takes the
@@ -552,7 +616,8 @@ def capacitance_matrix(
         if operator is not None or keep_charge:
             raise ValueError("an extrapolated matrix has no one operator and no charges of its own")
         coarse, fine = (
-            capacitance_matrix(mesh, dielectric, tolerance=tolerance, max_iterations=max_iterations, refinement=r)
+            capacitance_matrix(mesh, dielectric, tolerance=tolerance, max_iterations=max_iterations, refinement=r,
+                               potentials=potentials, names=names)
             for r in (refinement, 2 * refinement)
         )
         return SheetCapacitance(
@@ -566,10 +631,17 @@ def capacitance_matrix(
     elif operator.shape != shape or operator.sheet_z_m != places.sheet_z_m or operator.dielectric != dielectric:
         raise ValueError("the potential operator is not of this mesh and dielectric")
     count, labels = conductor_labels(mesh)
-    owner = labels[places.node]
+    if potentials is None:
+        potentials = (labels[:, None] == np.arange(count)).astype(np.float64)
+        names = tuple(f"conductor{k}" for k in range(count)) if names is None else names
+    potentials = np.asarray(potentials, dtype=np.float64)
+    if potentials.ndim != 2 or len(potentials) != mesh.node_count or not potentials.shape[1]:
+        raise ValueError("potentials must hold a row per node and a column per distribution")
+    names = tuple(f"distribution{k}" for k in range(potentials.shape[1])) if names is None else tuple(str(n) for n in names)
+    if len(names) != potentials.shape[1] or len(set(names)) != len(names):
+        raise ValueError("every distribution needs a name of its own")
+    held = potentials[places.node].T
     sheet, row, col = places.cells.T
-    held = np.zeros((count, len(owner)))
-    held[owner, np.arange(len(owner))] = 1.0
 
     def spread(charge: np.ndarray) -> np.ndarray:
         grid = np.zeros((len(charge), len(operator), *shape))
@@ -578,21 +650,30 @@ def capacitance_matrix(
 
     factor = operator.near_factor(places.cells)
     transposed = factor.T.tocsr()
-    charge, iterations, residual = _conjugate_gradients(
-        lambda q: operator.apply(spread(q))[:, sheet, row, col], lambda r: (transposed @ (factor @ r.T)).T, held, tolerance, max_iterations
-    )
-    if residual > tolerance:
-        raise RuntimeError(f"the capacitance solve stopped at a residual of {residual:.1e} after {iterations} iterations")
-    c = held @ charge.T
-    loss = charge @ operator.apply_loss(spread(charge))[:, sheet, row, col].T if dielectric.loss_tangent > 0.0 else np.zeros_like(c)
+    lossy = dielectric.loss_tangent > 0.0
+    charge, image, lost = (np.empty_like(held) for _ in range(3))
+    iterations, residual = 0, 0.0
+    for start in range(0, len(held), _LOCKSTEP_COLUMNS):
+        part = slice(start, start + _LOCKSTEP_COLUMNS)
+        charge[part], image[part], steps, worst = _conjugate_gradients(
+            lambda q: operator.apply(spread(q))[:, sheet, row, col], lambda r: (transposed @ (factor @ r.T)).T, held[part],
+            tolerance, max_iterations,
+        )
+        iterations, residual = max(iterations, steps), max(residual, worst)
+        if worst > tolerance:
+            raise RuntimeError(f"the capacitance solve stopped at a residual of {worst:.1e} after {steps} iterations")
+        if lossy:
+            lost[part] = operator.apply_loss(spread(charge[part]))[:, sheet, row, col]
+    cross = held @ charge.T
+    c = cross + cross.T - charge @ image.T
+    loss = charge @ lost.T if lossy else np.zeros_like(c)
     return SheetCapacitance(
-        tuple(f"conductor{k}" for k in range(count)), 0.5 * (c + c.T), 0.5 * (loss + loss.T), iterations, residual,
-        labels, charge.T if keep_charge else None,
+        names, 0.5 * (c + c.T), 0.5 * (loss + loss.T), iterations, residual, labels, charge.T if keep_charge else None,
     )
 
 
 def _conjugate_gradients(apply: Any, precondition: Any, rhs: np.ndarray, tolerance: float, max_iterations: int):
-    """Preconditioned CG on every row of ``rhs`` at once: ``(solutions, iterations, worst relative residual)``."""
+    """Preconditioned CG on every row of ``rhs`` at once: ``(x, apply(x), iterations, worst relative residual)``."""
     x = np.zeros_like(rhs)
     r = rhs.copy()
     scale = np.linalg.norm(rhs, axis=1)
@@ -614,8 +695,8 @@ def _conjugate_gradients(apply: Any, precondition: Any, rhs: np.ndarray, toleran
         fresh = np.einsum("ij,ij->i", r[active], z)
         p[active] = z + (fresh / rz[active])[:, None] * p[active]
         rz[active] = fresh
-    final = np.linalg.norm(rhs - apply(x), axis=1) / scale
-    return x, iterations, float(final.max())
+    image = apply(x)
+    return x, image, iterations, float((np.linalg.norm(rhs - image, axis=1) / scale).max())
 
 
 __all__ = [
@@ -628,5 +709,6 @@ __all__ = [
     "capacitance_matrix",
     "conductor_labels",
     "foil_faces",
+    "pad_weights",
     "panel_potential",
 ]
