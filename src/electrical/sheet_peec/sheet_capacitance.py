@@ -39,6 +39,7 @@ charge toward it, which the grid resolves to first order in the cell
 from __future__ import annotations
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
@@ -64,6 +65,9 @@ PANEL_NEAR_RADIUS_CELLS = 20
 
 # Images are summed until the weight of the next is below this.
 IMAGE_TOLERANCE = 1e-9
+
+# Rows of the spectra multiplied at a time, and by one thread.
+_MIX_ROWS = 16
 
 # Step of the derivative with respect to a complex permittivity: only the
 # first order in it survives in double precision.
@@ -344,9 +348,21 @@ class SheetPotentialOperator:
             raise ValueError(f"charges must end in shape {(sheets, rows, cols)}, got {charges.shape}")
         transformed = scipy.fft.rfft2(charges, s=self.padded, workers=thread_budget())
         mixed = np.zeros_like(transformed)
-        for a in range(sheets):
-            for b in range(sheets):
-                mixed[..., a, :, :] += spectra[(min(a, b), max(a, b))] * transformed[..., b, :, :]
+
+        def mix(band: slice) -> None:
+            for a in range(sheets):
+                for b in range(sheets):
+                    mixed[..., a, band, :] += spectra[(min(a, b), max(a, b))][band] * transformed[..., b, band, :]
+
+        # bands of rows: every sheet of a band stays in cache while the pairs run over it
+        bands = [slice(start, start + _MIX_ROWS) for start in range(0, self.padded[0], _MIX_ROWS)]
+        workers = min(thread_budget(), len(bands))
+        if workers > 1:
+            with ThreadPoolExecutor(workers) as pool:
+                list(pool.map(mix, bands))
+        else:
+            for band in bands:
+                mix(band)
         return scipy.fft.irfft2(mixed, s=self.padded, workers=thread_budget())[..., :rows, :cols]
 
     def apply(self, charges: np.ndarray) -> np.ndarray:
