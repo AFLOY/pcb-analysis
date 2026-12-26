@@ -649,6 +649,91 @@ The reference at tolerance 1e-9 is 3.054796. The near and block tables
 before the next section predate the change; the next section measures both
 again with it.
 
+### Couplings between cells, scaled where the reactance rules (`SHEET_NEAR_COUPLING_RESULTS.json`)
+
+GMRES did not converge on the copper of TI's LM5145EVM-HD-20A at 30 MHz, and took thousands of
+iterations on the 0.4 mm hot loop. `L_near` is the cause: a sheet's partial
+inductances cut one cell away are not a definite matrix. In currents that
+alternate from cell to cell the couplings kept outweigh the self terms, and
+once the resistance no longer covers that, the preconditioner points the wrong
+way in those directions. The operator itself is not affected.
+
+The couplings to another cell are now scaled by `NEAR_COUPLING_SCALE` = 0.6
+where a cell's `omega L` is above `NEAR_COUPLING_REACTANCE` = 2 times its `R`
+(medians over the mesh; a cell's filaments and strands in parallel). Those within a cell --
+filaments, strands, stacked barrels -- stay whole. Below that ratio
+the matrix is the earlier one, bit for bit. The pattern does not change, so
+neither does the storage, and the operator, hence the answer, does not depend
+on the scale.
+
+GMRES iterations over the scale, applied whatever the reactance, and in
+brackets the smallest eigenvalue of `L_near` with a branch's own term as 1:
+
+| Couplings to the next cells x | plane 0.5 mm, 800 kHz | hot loop 0.4 mm, 1 MHz | strip pair 0.2 mm, one filament, 30 MHz | strip pair 0.4 mm, filaments, 30 MHz |
+|---:|---:|---:|---:|---:|
+| 1.0 | 43 (-0.05) | 69 (-0.83) | 1087 (-0.41) | 178 (-2.15) |
+| 0.9 | 35 (+0.05) | 60 (-0.64) | 528 (-0.27) | 75 (-1.34) |
+| 0.8 | 34 (+0.16) | 54 (-0.46) | 83 (-0.13) | 31 (-0.54) |
+| 0.7 | 34 (+0.26) | 51 (-0.28) | 40 (+0.01) | 25 (-0.04) |
+| 0.6 | 35 (+0.37) | 49 (-0.10) | 40 (+0.15) | 25 (+0.01) |
+| 0.5 | 37 (+0.47) | 57 (+0.09) | 41 (+0.29) | 27 (+0.01) |
+| 0.4 | 39 (+0.58) | 48 (+0.19) | 56 (+0.43) | 30 (+0.01) |
+| 0.0 | 66 (+1.00) | 81 (+0.20) | 113 (+1.00) | 58 (+0.01) |
+
+0.5 to 0.7 differ by at most 8 iterations. 0.6 is definite on three of the four;
+on the hot loop with its edge strands it is not (-0.10), and converges all the same.
+
+`experiments/sheet_near_coupling_benchmark.py`, AMD Ryzen 7 9700X 8-Core Processor,
+Python 3.12.14, NumPy 2.3.5, SciPy 1.17.1, near factored by MUMPS, one thread, restart 120,
+tolerance 1e-9 (1e-6 for the boost stage and the LM5145EVM). The cases where the rule scales; `*`: not
+solved with the scale before the rule was set:
+
+| Case | Branches | GMRES iterations, whole | scaled | Solve, whole (s) | scaled (s) | Ratio | Difference |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| LM5145EVM-HD-20A copper 0.5 mm, 2 ports, 30 MHz | 31,729 | 1200 / 1200 (not converged) | 69 / 65 | 44.1 | 2.71 | — | — |
+| LM5145EVM-HD-20A copper 0.5 mm, 2 ports, 200 MHz | 37,045 | 1200 / 1200 (not converged) | 70 / 65 | 50.5 | 2.57 | — | — |
+| hot loop 0.4 mm, 30 MHz | 25,041 | 5078 | 60 | 104 | 1.42 | 0.01 | 7e-12 |
+| boost stage, 3 ports, 100 MHz | 67,451 | 857 / 892 / 895 | 47 / 50 / 52 | 84.8 | 4.79 | 0.06 | 8e-10 |
+| strip pair 0.2 mm, one filament, 30 MHz | 9,775 | 1087 | 40 | 4.87 | 0.278 | 0.06 | 9e-14 |
+| hot loop 0.2 mm, 30 MHz | 86,117 | 838 | 68 | 56.5 | 5.26 | 0.09 | 7e-12 |
+| LM5145EVM-HD-20A copper 0.25 mm, 2 ports, 30 MHz * | 99,372 | 738 / 711 | 60 / 57 | 61.4 | 5.92 | 0.10 | 3e-09 |
+| strip pair 0.2 mm, filaments, 30 MHz | 98,275 | 633 | 43 | 182 | 25.2 | 0.14 | 1e-12 |
+| hot loop 0.1 mm, 30 MHz | 314,558 | 941 | 132 | 260 | 38.2 | 0.15 | 2e-12 |
+| boost stage, 3 ports, 30 MHz | 64,709 | 239 / 221 / 228 | 46 / 48 / 62 | 20.9 | 4.81 | 0.23 | 2e-09 |
+| plane 0.25 mm, 30 MHz | 63,422 | 218 | 61 | 11.1 | 2.61 | 0.23 | 2e-12 |
+| strip pair 0.4 mm, filaments, 30 MHz | 23,144 | 178 | 25 | 7.59 | 2.48 | 0.33 | 5e-13 |
+| strip pair 0.4 mm, edge strands, 30 MHz | 9,604 | 133 | 26 | 1.49 | 0.519 | 0.35 | 1e-12 |
+| strip line, graded grid (pFFT), 30 MHz | 1,928 | 92 | 27 | 0.245 | 0.09 | 0.37 | 4e-13 |
+| strip pair 0.2 mm, edge strands, 10 MHz * | 30,429 | 133 | 38 | 4.14 | 1.77 | 0.43 | 1e-12 |
+| boost stage, 3 ports, 10 MHz * | 64,709 | 119 / 122 / 129 | 46 / 48 / 62 | 13 | 5.93 | 0.46 | 6e-10 |
+| LM5145EVM-HD-20A copper 0.5 mm, 2 ports, 1 MHz | 26,413 | 97 / 90 | 52 / 48 | 2.85 | 1.76 | 0.62 | 2e-08 |
+| hot loop 0.4 mm, 1 MHz | 22,149 | 69 | 49 | 2.03 | 1.4 | 0.69 | 5e-11 |
+| plane 0.1 mm, 8 MHz * | 398,734 | 125 | 93 | 39 | 30.8 | 0.79 | 2e-13 |
+| plane 0.15 mm, 5 MHz * | 176,956 | 81 | 87 | 9.36 | 9.73 | 1.04 | 2e-13 |
+
+The two LM5145EVM rows without a ratio were stopped at 1,200 iterations a port, so their scaled
+answers have none to be compared with. Peak memory was
+0.63 to 1.00 of the earlier. In the other 10 cases (planes at 800 kHz, near and
+block, and hot loops, strips and the boost stage at 1 MHz) the rule leaves the couplings whole:
+the same iterations, bits and, to 1.5 %, time.
+
+**Decision:** adopted. The criteria were set before the first comparison: converged
+in every case, answers within 1e-6, at most 1.10x the time and 1.05x the memory.
+The closest case is the 0.15 mm plane at 5 MHz, 1.04x
+(81 to 87 iterations).
+
+- Two at a time and three runs a side, solves of the same matrix differed by up to 1.27x in time and four cases
+  missed the time limit. Every case above 0.9x, passed or not, was then
+  measured alone, five runs a side; those runs are judged, and the first are kept
+  in the JSON.
+- **Scaled at every frequency: measured, not adopted.** It missed the time limit on
+  the 0.1 mm plane at 800 kHz (62 to 80 iterations; 1.55x in one run a side, two at a time), where `omega L` is a quarter
+  of `R`. The two cross between ratios of 1 and 2.
+- The LM5145EVM copper is not in this repository; `--problem` takes such a file.
+- Not measured: CUDA (the device's assembly follows the same rule and gives the host's
+  matrix bit for bit on NumPy/SciPy, but no device ran it) and oneMKL PARDISO (not installed here).
+- The iteration counts at tens of MHz elsewhere in this document predate the change.
+
 ### Hot-loop preconditioner experiments that did not pay
 
 Measured before the same-layer near field, on the same hot loop as the table

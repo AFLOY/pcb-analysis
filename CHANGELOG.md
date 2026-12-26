@@ -4,6 +4,17 @@ Release notes for [pcb-analysis](https://pypi.org/project/pcb-analysis/).
 Each version is published from the `vX.Y.Z` tag by the `Release` workflow.
 Versions before 0.7.0 were not tagged; see the Git history.
 
+## Unreleased
+
+- **The sheet solve no longer stalls on wide copper at tens of MHz.** The near
+  preconditioner's inductance, cut one cell away, was not a definite matrix; its couplings
+  between cells are now scaled by 0.6 where a cell's reactance is above twice its
+  resistance. The LM5145EVM 0.1 mm hot loop at 30 MHz takes 132 GMRES iterations instead of 941
+  (38 s instead of 260 s, one thread, Ryzen 7 9700X, tolerance 1e-9).
+  Answers agree within the solver tolerance but not to the bit; where the rule does not apply (planes
+  at 800 kHz, for example) the bits are unchanged
+  (docs/SHEET_NEAR_COUPLING_RESULTS.json; not yet run on a CUDA device).
+
 ## 0.15.0
 
 CPU sheet PEEC solves with `near` preconditioning now use Intel oneMKL PARDISO
