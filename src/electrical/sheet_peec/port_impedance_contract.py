@@ -23,6 +23,7 @@ copper of a network.
                 "cells": [{"layer": "F.Cu", "x": 10, "y": 4}, ...]}, ...],
       "ports": [{"pad": "C3.1", "reference": "J1.1"}, ...],
       "merge_pins": false,
+      "dielectric": {"relative_permittivity": 4.3, "loss_tangent": 0.02},   # optional
       "source_board_sha256": null
     }
 
@@ -36,6 +37,9 @@ copper of a network.
 - ``merge_pins``: the pads of one part on one net (both stated) become one
   pad named ``<part>:<net>`` (``merge_pads``); each part keeps its current,
   only the division between those pins is lost.  Off by default.
+- ``dielectric`` plays no part in the impedance: it is what
+  :mod:`.port_capacitance_contract` needs for the capacitance between the
+  same conductors.
 
 The thickness of each layer is cut into filaments per frequency
 (``cells_per_skin_depth``, ``maximum_filaments`` in the settings); the
@@ -63,6 +67,7 @@ from .current_field_contract import (
     _parse_geometry,
     _sheet_geometry,
 )
+from .sheet_capacitance import BoardDielectric
 from .sheet_peec import SheetMesh
 from .sheet_ports import PortPad, SheetPortImpedance, merge_pads, solve_port_impedance
 
@@ -78,6 +83,26 @@ class ProblemPad:
     cells: tuple[NamedNode, ...]
     part: str | None = None
     net: str | None = None
+
+
+def _parse_dielectric(value: Mapping[str, Any] | None, layers: tuple[CurrentFieldLayer, ...]) -> BoardDielectric | None:
+    if value is None:
+        return None
+    unknown = sorted(set(value) - {"relative_permittivity", "loss_tangent", "bottom_z_mm", "top_z_mm"})
+    if unknown:
+        raise ValueError(f"dielectric takes relative_permittivity, loss_tangent, bottom_z_mm and top_z_mm; not {unknown}")
+    if "relative_permittivity" not in value:
+        raise ValueError("a dielectric needs its relative_permittivity")
+    bottom, top = value.get("bottom_z_mm"), value.get("top_z_mm")
+    if bottom is None and top is None:
+        if len(layers) < 2:
+            raise ValueError("one copper layer does not say how thick the board is; state bottom_z_mm and top_z_mm")
+        low, high = min(layers, key=lambda k: k.center_z_mm), max(layers, key=lambda k: k.center_z_mm)
+        bottom, top = low.center_z_mm + 0.5 * low.thickness_mm, high.center_z_mm - 0.5 * high.thickness_mm
+    return BoardDielectric(
+        float(value["relative_permittivity"]), float(value.get("loss_tangent", 0.0)),
+        None if bottom is None else float(bottom) * 1e-3, None if top is None else float(top) * 1e-3,
+    )
 
 
 @dataclass(frozen=True)
@@ -99,6 +124,7 @@ class PortImpedanceProblem:
     # Face coverage by layer, as the current-field contract parses it.
     copper_faces: Mapping[str, tuple[Mapping[tuple[int, int], tuple[float, float]], Mapping[tuple[int, int], tuple[float, float]]]] | None = None
     source_board_sha256: str | None = None
+    dielectric: BoardDielectric | None = None
 
     @property
     def frequency_hz(self) -> float:
@@ -165,6 +191,7 @@ class PortImpedanceProblem:
             source_board_sha256=(
                 None if value.get("source_board_sha256") is None else str(value.get("source_board_sha256"))
             ),
+            dielectric=_parse_dielectric(value.get("dielectric"), geometry["layers"]),
             **geometry,
         )
         if not problem.name:
