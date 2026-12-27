@@ -4,7 +4,11 @@ Release notes for [pcb-analysis](https://pypi.org/project/pcb-analysis/).
 Each version is published from the `vX.Y.Z` tag by the `Release` workflow.
 Versions before 0.7.0 were not tagged; see the Git history.
 
-## Unreleased
+## 0.16.0
+
+Routed copper gains the capacitance between its nets, the walls of its vias and
+the layers of its laminate included, and the sheet solve gets faster on wide
+copper at tens of MHz, on the CPU and on CUDA. No import path changes.
 
 - **The sheet solve no longer stalls on wide copper at tens of MHz.** The `near` and `block`
   preconditioners' inductance, cut one cell away, was not a definite matrix; its couplings are now
