@@ -182,7 +182,7 @@ def test_the_solve_is_the_dense_one() -> None:
     node = np.concatenate([places.node, walls.segments.node])
     held = (labels[node][:, None] == np.arange(count)).astype(float)
     charge = np.linalg.solve(whole, held)
-    result = capacitance_matrix(mesh, slab, keep_charge=True)
+    result = capacitance_matrix(mesh, slab, keep_charge=True, tolerance=1e-12)
     size = np.abs(charge.T @ held).max()
     np.testing.assert_allclose(result.c_f, charge.T @ held, atol=1e-7 * size)
     np.testing.assert_allclose(result.loss_f, charge.T @ loss @ charge, atol=1e-6 * size)
@@ -190,7 +190,7 @@ def test_the_solve_is_the_dense_one() -> None:
     assert result.iterations < 30
     # without the core's convolution the same
     with backend.use_reference():
-        np.testing.assert_allclose(capacitance_matrix(mesh, slab).c_f, result.c_f, atol=1e-7 * size)
+        np.testing.assert_allclose(capacitance_matrix(mesh, slab, tolerance=1e-12).c_f, result.c_f, atol=1e-7 * size)
 
 
 def test_vias_that_stand_alike_are_alike() -> None:

@@ -334,11 +334,12 @@ def test_the_matrix_is_the_same_without_the_core() -> None:
     stackup, occupancy = _three_traces()
     slab = BoardDielectric.between_outer_copper(stackup, 4.3, 0.02)
     mesh = SheetMesh(occupancy.shape[1:], PITCH, stackup, occupancy)
-    ours = capacitance_matrix(mesh, slab, extrapolate=True)
+    # Converged well past the default: the single-precision preconditioner turns round-off, a platform's own, into
+    # other steps.  At 1e-8 those move the loss, first order in the charges, by up to 4e-6; here by 1e-7.
+    ours = capacitance_matrix(mesh, slab, extrapolate=True, tolerance=1e-12)
     with backend.use_reference():
-        reference = capacitance_matrix(mesh, slab, extrapolate=True)
-    assert ours.iterations == reference.iterations
-    # the single-precision preconditioner turns the transforms' round-off into other charges, first order in the loss
+        reference = capacitance_matrix(mesh, slab, extrapolate=True, tolerance=1e-12)
+    assert abs(ours.iterations - reference.iterations) <= 1
     for a, b, bound in ((ours.c_f, reference.c_f, 1e-10), (ours.loss_f, reference.loss_f, 1e-6)):
         size = np.sqrt(np.diag(b))
         assert (np.abs(a - b) <= bound * np.outer(size, size)).all()
