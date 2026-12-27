@@ -10,7 +10,7 @@ Versions before 0.7.0 were not tagged; see the Git history.
   preconditioners' inductance, cut one cell away, was not a definite matrix; its couplings are now
   tapered with distance (1 within a cell, 1/2 to the next, 1/4 diagonally), which keeps it
   definite. The LM5145EVM 0.1 mm hot loop at 30 MHz takes 117 GMRES iterations instead of 941
-  (34 s instead of 260 s, one thread, Ryzen 7 9700X, tolerance 1e-9). Fine cells at 1 MHz and
+  (34 s instead of 260 s with MUMPS, 23 s instead of 150 s with oneMKL, Ryzen 7 9700X, tolerance 1e-9). Fine cells at 1 MHz and
   below can take up to 26 % longer. Answers agree within the solver tolerance, not to the bit
   (docs/SHEET_NEAR_COUPLING_RESULTS.json; not yet run on a CUDA device).
 

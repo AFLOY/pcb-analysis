@@ -680,8 +680,8 @@ Smallest eigenvalue of the near reactance, a branch's own term as 1:
 | hot loop 0.4 mm, 30 MHz | -0.826 | +0.049 |
 
 `experiments/sheet_near_coupling_benchmark.py`, AMD Ryzen 7 9700X 8-Core Processor,
-Python 3.12.14, NumPy 2.3.5, SciPy 1.17.1, near factored by MUMPS (block by SuperLU), one thread,
-restart 120, tolerance 1e-9 (1e-6 for the boost stage and the LM5145EVM):
+Python 3.12.14, NumPy 2.3.5, SciPy 1.17.1, near factored by MUMPS on one thread (block
+by SuperLU), everything else on the default thread budget of 8, restart 120, tolerance 1e-9 (1e-6 for the boost stage and the LM5145EVM):
 
 | Case | Branches | GMRES iterations, whole | tapered | Solve, whole (s) | tapered (s) | Ratio | Difference |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -736,6 +736,23 @@ and the whole couplings are the closer matrix: the near solves of the planes at 
 taper is taken all the same is open. (The block cases at 1 and 30 MHz were added after the
 others had been run, under the same criteria.)
 
+**With oneMKL PARDISO** (2026.3-Product Build 20261215, 8 threads, what `auto` takes where it is
+installed) the 29 `near` cases all converge as well, and 28 are within the same criteria. The one outside is the same,
+at 1.13x. PARDISO does not pivot across the matrix, and its factors solve their
+own matrix only to 6e-05 at worst, before and after alike; most of its counts are
+higher than MUMPS's, and some move from run to run. A selection; the rest is in the JSON:
+
+| Case | GMRES iterations, whole | tapered | Solve, whole (s) | tapered (s) | Ratio |
+|---|---:|---:|---:|---:|---:|
+| LM5145EVM-HD-20A copper 0.5 mm, 2 ports, 30 MHz | 1200 / 1200 (not converged) | 71 / 65 | 33.2 | 1.49 | — |
+| hot loop 0.4 mm, 30 MHz | 5036 | 67 | 51.3 | 0.618 | 0.01 |
+| boost stage, 3 ports, 100 MHz | 857 / 892 / 895 | 55 / 59 / 66 | 71.4 | 3.73 | 0.05 |
+| hot loop 0.1 mm, 30 MHz | 941 | 147 | 150 | 22.7 | 0.15 |
+| plane 0.15 mm, 5 MHz | 115 | 109 | 7.38 | 6.95 | 0.94 |
+| hot loop 0.1 mm, 1 MHz | 97 | 109 | 14.2 | 16.1 | 1.13 |
+| plane 0.1 mm, 800 kHz | 95 | 107 | 14.7 | 16.6 | 1.13 |
+| plane 0.2 mm, 800 kHz | 85 | 111 | 2.77 | 3.42 | 1.23 |
+
 Two fitted rules were measured first and **not adopted**: the couplings to the
 next cells times 0.6 at every frequency, and the same only where a cell's
 reactance is above twice its resistance. The second is no slower than 1.04x
@@ -745,7 +762,7 @@ same iterations, which the taper's 1/2 agrees with. A line a case is in the JSON
 
 - The LM5145EVM copper is not in this repository; `--problem` takes such a file.
 - Not measured: CUDA (the device's assembly applies the same weights and gives the host's
-  matrix bit for bit on NumPy/SciPy, but no device ran it) and oneMKL PARDISO (not installed here).
+  matrix bit for bit on NumPy/SciPy, but no device ran it).
 - The iteration counts elsewhere in this document predate the change.
 
 ### Hot-loop preconditioner experiments that did not pay

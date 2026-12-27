@@ -9,7 +9,9 @@ taper, so the answers have to agree.  ``CRITERIA`` was written before the compar
     $P $S --remeasure ${O}_small.json ${O}_large.json --out benchmark-results/remeasured.json
     $P $S --merge ${O}_*.json --second benchmark-results/remeasured.json --out docs/SHEET_NEAR_COUPLING_RESULTS.json
 
-Two at a time, solves of one and the same matrix differ by up to 1.27x in time.  ``--remeasure`` therefore repeats every
+A solve takes the default thread budget (the operator and the orthogonalisation) and the default threads of its near factor,
+one for MUMPS and the budget for oneMKL PARDISO; both are in ``environment``.  ``auto`` takes oneMKL where it is found
+(``PCB_MKL_RT_PATH``); its merged record goes into the other's by ``--onemkl``.  Two at a time, solves of one and the same matrix differ by up to 1.27x in time.  ``--remeasure`` therefore repeats every
 case whose wall ratio came out above ``CLOSE``, passed or not, alone and ``REPEATS`` runs a side, and the merged record
 judges those cases by it.  ``spectrum`` finds the smallest eigenvalue of the near inductance of the smaller meshes.
 ``--problem name=file.json.gz`` adds a ``port-impedance-problem/v1`` of a board that is not in this repository.
@@ -148,7 +150,7 @@ def _answer(fixture, cycles):
 
 def _run(fixture, tapered, cycles, spectrum, out):
     """One solve in this process: the AC solves' iterations, residual and time, the process's peak memory."""
-    from electrical.sheet_peec import near_factor, sheet_peec
+    from electrical.sheet_peec import mkl_pardiso, near_factor, sheet_peec
 
     if not tapered:
         sheet_peec._near_taper = lambda rows, columns: np.ones(np.broadcast(rows, columns).shape)
@@ -170,21 +172,24 @@ def _run(fixture, tapered, cycles, spectrum, out):
         matrices.append(near)
         return near
 
-    class Factor(near_factor.MumpsQuasiDefiniteNear):
-        def __init__(self, *arguments, **options):
-            super().__init__(*arguments, **options)
-            factored.append(self.factor_entries)
+    def noting(factorization):
+        class Factor(factorization):
+            def __init__(self, *arguments, **options):
+                super().__init__(*arguments, **options)
+                factored.append((self.factor_entries, self.threads, self.check_residual))
+        return Factor
 
-    factored: list[int] = []
+    factored: list[tuple[int, int, float]] = []
     sheet_peec._solve_ac, sheet_peec._near_impedance = timed, kept
-    sheet_peec.MumpsQuasiDefiniteNear = Factor
+    sheet_peec.MumpsQuasiDefiniteNear = noting(near_factor.MumpsQuasiDefiniteNear)
+    mkl_pardiso.MklPardisoQuasiDefiniteNear = noting(mkl_pardiso.MklPardisoQuasiDefiniteNear)
     answer, tolerance = _answer(fixture, cycles)
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
     record = {
         "tapered": tapered, "branches": int(matrices[-1].shape[0]), "tolerance": tolerance,
         "iterations": [s[0] for s in solves], "residual": max(s[1] for s in solves), "converged": all(s[2] for s in solves),
         "solve_s": sum(s[3] for s in solves), "peak_rss_mb": round(peak, 1), "near_entries": entries[-1],
-        "factor_entries": factored[-1] if factored else None,
+        **dict(zip(("factor_entries", "factor_threads", "factor_check_residual"), factored[-1] if factored else (None,) * 3)),
     }
     if spectrum:
         record["lowest_eigenvalue"] = _lowest(matrices[-1])
@@ -284,12 +289,20 @@ def _environment():
     import scipy
 
     from dc_native_benchmark import _cpu_model
-    from electrical.sheet_peec.near_factor import resolve_near_factorization
+    from electrical.sheet_peec.near_factor import resolve_near_factor_threads, resolve_near_factorization
+    from electrical.threads import thread_budget
 
+    factorization = resolve_near_factorization("auto")
+    library = None
+    if factorization == "mkl_pardiso":
+        from electrical.sheet_peec.mkl_pardiso import mkl_version_string
+
+        library = mkl_version_string().split(" (")[0]
     commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     return {"cpu": _cpu_model(), "cpu_count": os.cpu_count(), "device": "CPU", "platform": platform.platform(),
             "python": platform.python_version(), "numpy": np.__version__, "scipy": scipy.__version__, "commit": commit,
-            "near_factorization": resolve_near_factorization("auto"), "omp_num_threads": os.environ.get("OMP_NUM_THREADS"),
+            "near_factorization": factorization, "near_factorization_library": library,
+            "thread_budget": thread_budget(), "near_factor_threads": resolve_near_factor_threads(None, factorization), "omp_num_threads": os.environ.get("OMP_NUM_THREADS"),
             "openblas_num_threads": os.environ.get("OPENBLAS_NUM_THREADS")}
 
 
@@ -304,6 +317,8 @@ def main():
     parser.add_argument("--merge", nargs="+")
     parser.add_argument("--remeasure", nargs="+", help="part files: repeat their cases whose wall ratio is above CLOSE")
     parser.add_argument("--second", help="with --merge: the file --remeasure wrote")
+    parser.add_argument("--onemkl", help="with --merge: the merged record of the same cases with oneMKL PARDISO")
+    parser.add_argument("--skip", action="append", default=[], help="not the cases whose name contains this")
     parser.add_argument("--superseded", help="with --merge: the record of the fitted rules this one replaced")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     parser.add_argument("--out", required=True)
@@ -325,10 +340,14 @@ def main():
                          "measurement": (f"two cases at a time; those with a wall ratio above {CLOSE:g} again alone, {REPEATS} runs a "
                                          "side, and judged by that (first_measurement keeps the other)") if second else "one pass",
                          "failed_cases": [r["case"] for r in rows if not r["passes"]],
-                         "not_measured": "CUDA (no device on this host), oneMKL PARDISO (not installed here)"},
+                         "not_measured": "CUDA (no device on this host)"},
         }
+        if args.onemkl:
+            other = json.loads(Path(args.onemkl).read_text())
+            report["onemkl_pardiso"] = {k: other[k] for k in ("measured_utc", "environment", "cases", "decision")}
     else:
-        chosen = {n: c for n, c in CASES.items() if not args.case or any(k in n for k in args.case)}
+        chosen = {n: c for n, c in CASES.items() if (not args.case or any(k in n for k in args.case))
+                  and not any(k in n for k in args.skip)}
         rows, lowest = [], []
         with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
             if args.remeasure:
@@ -346,7 +365,7 @@ def main():
                 rows = list(pool.map(lambda n: compare(n, 1, chosen[n][1], cycles, args.time_limit, folder),
                                      [n for n, c in chosen.items() if c[0] == args.part]))
         report = {"measured_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "environment": _environment(),
-                  "settings": {"restart": RESTART, "threads_per_solve": 1, "solution_tolerance": SOLUTION_TOLERANCE},
+                  "settings": {"restart": RESTART, "solution_tolerance": SOLUTION_TOLERANCE},
                   "cases": rows, "spectrum": lowest}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(report, indent=1) + "\n")
