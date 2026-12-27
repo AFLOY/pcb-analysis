@@ -27,12 +27,16 @@ Versions before 0.7.0 were not tagged; see the Git history.
   nets through a via are within 2.3 % at 0.025 mm cells; without the walls they are 17 to 69 % too
   low. At 0.1 and 0.2 mm cells the raster of pads and traces leaves up to 15 %
   (docs/SHEET_VIA_CAPACITANCE_FEM3D_RESULTS.json).
+- **Cores and prepregs keep their own permittivity in it.** `dielectric` takes `layers` from the
+  bottom up. On a 12 x 12 mm power stage in the LM5145EVM's laminate (4.8 / 4.2 / 4.8) VIN and SW to
+  GND are within 0.4 % of a 3D FEM at 0.05 mm cells and within 1.2 % at 0.2 mm; one slab of the mean
+  permittivity is 9 to 10 % too low.
 - **The CUDA sheet solve iterates up to 3.6 times faster.** On an A100 the iteration of the EVM-2L
   hot loop takes 3.0 s instead of 7.8 s at 0.1 mm and 30 MHz (the whole solve 37 s instead of 44 s);
   at 0.4 mm and 1 MHz nothing changes. Thirty ports solved together use 10.5 GB of device memory
   instead of 39.9 GB. Answers agree to 3e-11 (docs/SHEET_CUDA_BANDWIDTH_RESULTS.json).
-- **`dielectric_from_kicad_stackup`** reads the laminate's permittivity and loss tangent from a
-  `.kicad_pcb`.
+- **`dielectric_from_kicad_stackup`** reads the laminate's permittivities and loss tangents from a
+  `.kicad_pcb`, layer by layer.
 
 ## 0.15.0
 

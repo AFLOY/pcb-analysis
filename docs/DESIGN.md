@@ -115,7 +115,7 @@ sum the same in every process.
 | Sheet PEEC CUDA execution | `sheet_peec/sheet_cuda.py` | implemented; no CPU fallback |
 | Physical CUDA PyPEEC path | `voxel_peec/cuda_pypeec.py` | layer-agnostic executor; mapping-dependent |
 | Port-impedance schema mapping | `sheet_peec/port_impedance_contract.py` | implemented; CPU only |
-| Capacitance between conductors and pads | `sheet_peec/{sheet_capacitance,sheet_barrel_charge,port_capacitance_contract}.py` | implemented; CPU only |
+| Capacitance between conductors and pads | `sheet_peec/{sheet_capacitance,layered_dielectric,sheet_barrel_charge,port_capacitance_contract}.py` | implemented; CPU only |
 
 ## Current-field integration contract (used by plane_opt)
 

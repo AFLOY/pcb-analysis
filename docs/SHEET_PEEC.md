@@ -431,6 +431,24 @@ are lost (+60..+76 %): a relief needs 0.1 mm or less.  The FEM puts the
 barrel's effective length at D - T/2, but with the footprint filled that is
 not better overall, so the resistance keeps D.
 
+The inductance of an open path depends on the gauge and on the FEM's box, so
+only the difference between cases with the same ports is compared
+(`inductance` in the same file). At 214 kHz, sheet less FEM, in nH:
+
+| Difference | FEM | 0.25 mm | 0.2 mm | 0.1 mm | 0.05 mm |
+|---|---:|---:|---:|---:|---:|
+| reliefs less the array | 0.141 | -0.041 | -0.038 | -0.025 | -0.009 |
+| one drill less the array | 0.183 | -0.050 | -0.020 | -0.009 | -0.004 |
+
+The inductance of a closed loop has not been compared with a 3D FEM.
+
+*Current around a barrel (measured, not adopted).* A barrel's wall cells carry
+current between the foils and none around it, so it cannot twist on its way
+down. Rings that join them, five and eleven along the height, move the
+resistance of the five cases by at most 0.08 % and the inductance by at most
+0.0002 nH at DC, 214 kHz and 1 MHz (`around_the_barrel`). What is off at
+coarse cells is the raster in the foils around the via, not the barrel.
+
 ## Two face sheets (`thickness_model="auto"`)
 
 Cutting every foil into graded thickness filaments scales the operator tables
@@ -1344,6 +1362,15 @@ Maxwell capacitance matrix.
 - **Dielectric.** `BoardDielectric` is a slab with air on both sides, or a
   medium without end. The slab is a series of images (`images`), checked
   against the layered boundary-value problem solved directly.
+- **Layers of different permittivity.** `BoardDielectric.of_layers` takes the
+  cores and prepregs from the bottom up; neighbours of one material become one
+  layer, and one layer is the slab above. Between two layers the potential goes
+  at most four ways; what each adds behind its shortest path is fitted once, by
+  linear least squares, to images at fixed distances (`layered_dielectric`).
+  Equal layers give the slab's own series, the potential and the flux meet the
+  conditions at every face, and source and observer may be exchanged, within
+  2e-6 for the potential (`tests/test_layered_dielectric.py`). The faces are
+  flat: an inner foil's height belongs to the prepreg that flows around it.
 - **Panels.** The mean of `1/r` over two square cells in closed form within
   20 cells, `1/r` with the cells' second moments beyond.
 - **Solve.** Block conjugate gradients over all distributions. The
@@ -1358,7 +1385,11 @@ Maxwell capacitance matrix.
 
 `port-impedance-problem/v1` takes an optional `dielectric`
 (`relative_permittivity`, `loss_tangent`, and `bottom_z_mm` / `top_z_mm`,
-by default the outer foils' inner faces). `solve_port_capacitance_problem`
+by default the outer foils' inner faces; or `layers`, each with a
+`relative_permittivity`, a `loss_tangent` and a `thickness_mm`, from the bottom
+up, and `bottom_z_mm`: without it they have to fill the height between the
+outer foils). `dielectric_from_kicad_stackup(...).as_mapping()` states a KiCad
+stackup's. `solve_port_capacitance_problem`
 names each piece of copper after the nets of its pads;
 `PortCapacitanceResult.parts()` are the branches `BoardNetwork` takes beside
 the copper's matrix. Copper without a port floats without net charge. The
@@ -1464,16 +1495,16 @@ it is 2.10 s and 9.8 %. It is paid once, whatever the number of frequencies.
 What stays: the board has to be short against the wavelength. An intermediate
 pad on a long conductor, made a port, shortens the sections.
 
-Not modelled: solder mask, layers of different
-permittivity (`dielectric_from_kicad_stackup` takes them in series and
-reports the spread), graded grids (refused), CUDA. A cell partly covered by
-copper (`copper_faces_by_layer`) counts as covered.
+Not modelled: solder mask, graded grids (refused), CUDA. A cell partly covered
+by copper (`copper_faces_by_layer`) counts as covered.
 
 ### Around vias, against a 3D FEM (`SHEET_VIA_CAPACITANCE_FEM3D_RESULTS.json`)
 
 **Decision:** the charge on the walls is adopted. Without it every branch of a
 signal net through a via was outside the 5 % set for the capacitance; with it
-all are within 2.3 %.
+all are within 2.3 %. So is the laminate layer by layer: with the mean
+permittivity of 4.8 outside and 4.2 inside, a supply between an outer foil and
+the plane next to it was 9 to 10 % too low, with the layers it is within 0.7 %.
 
 A barrel holds its charge between the foils and in the holes it passes
 through. `sheet_barrel_charge` cuts it into cylinders, each evenly charged and
@@ -1508,6 +1539,21 @@ without them; the sheet at 0.025 mm cells, extrapolated, in pF:
 | two vias 1 mm apart in a ground pour, two layers | SW – GND | 0.396 | 19 % | 0.387 | -2.3 % | -20.9 % |
 | 6 x 6 mm supply on two layers, 3 x 2 array | VIN – GND | 14.91 | 2 % | 14.85 | -0.4 % | -2.1 % |
 
+Three pieces in the laminate of the LM5145EVM (4.8 / 4.2 / 4.8, 0.152 / 1.107
+/ 0.152 mm, 71 um foils): the pads and the supply again, and a power stage of
+12 x 12 mm on four layers with VIN, SW and GND (VIN through 3 x 3 vias, SW
+through 2, GND through 5). The FEM was refined to 0.7 to 2.1 million unknowns,
+the last step to the limit at most 0.8 %. The sheet's cells are 0.025 mm,
+0.05 mm for the power stage:
+
+| Piece | Branch | FEM (pF) | Sheet, layers | Error | Sheet, mean permittivity | Error |
+|---|---|---:|---:|---:|---:|---:|
+| pads on the outer layers, barrel through two planes | S – GND | 0.312 | 0.306 | -1.7 % | 0.302 | -3.3 % |
+| 6 x 6 mm supply | VIN – GND | 20.72 | 20.58 | -0.7 % | 18.82 | -9.1 % |
+| 12 x 12 mm power stage | VIN – GND | 49.86 | 49.68 | -0.4 % | 45.38 | -9.0 % |
+| 12 x 12 mm power stage | SW – GND | 16.86 | 16.80 | -0.3 % | 15.20 | -9.8 % |
+| 12 x 12 mm power stage | VIN – SW | 0.112 | 0.110 | -1.8 % | 0.110 | -2.3 % |
+
 The same at coarser cells, error of the extrapolated branch:
 
 | Piece, branch | 0.2 mm | 0.1 mm | 0.05 mm | 0.025 mm |
@@ -1517,11 +1563,18 @@ The same at coarser cells, error of the extrapolated branch:
 | two vias, SW – SENSE | -3.7 % | +10.9 % | +3.1 % | +1.0 % |
 | two vias, SW – GND | +5.1 % | +14.6 % | -2.1 % | -2.3 % |
 | supply, VIN – GND | +1.9 % | -0.2 % | -0.3 % | -0.4 % |
+| pads in three layers, S – GND | -6.0 % | +4.7 % | -0.9 % | -1.7 % |
+| supply in three layers, VIN – GND | +1.9 % | -0.5 % | -0.5 % | -0.7 % |
+| power stage, VIN – GND | +1.2 % | -0.3 % | -0.4 % | |
+| power stage, SW – GND | +0.3 % | -0.4 % | -0.3 % | |
+| power stage, VIN – SW | -2.3 % | -1.8 % | -1.8 % | |
 
 - **The walls themselves are right** to 1 % on the signal vias at 0.025 mm,
   and to 7 % at 0.1 mm.
 - **At 0.1 and 0.2 mm the raster decides**: a 0.3 mm trace and a 0.6 mm pad do
   not fall on whole cells, and the foils alone are up to 35 % off either way.
+  Power copper does not have the problem: 0.2 mm cells are within 1.9 % on
+  every branch to GND of the supplies and the power stage.
 - **What is left out**: the charge is taken as even around a barrel, so two
   barrels close to each other do not pull theirs together. At 1 mm between
   0.3 mm barrels it does not show.
@@ -1587,35 +1640,36 @@ loses the most.
 TI's four-layer layout, read from its KiCad copy by
 `experiments/sheet_capacitance_evm.py`: 34 x 21 mm around the two FETs, a port
 at every pad of Q1, Q2, D1, L2 and the seven input capacitors (18 ports), the
-slab at the stackup's 4.33. **No instrument was used.** The ringing
+laminate layer by layer (4.8 / 4.2 / 4.8, mean 4.33). **No instrument was used.** The ringing
 frequency of the SW node with the high side on is computed with Q2 as
 485 pF and D1 as 39 pF at 48 V (D1's is its SPICE model's assumption); the
 package and capacitor-body inductances are guesses, hence three rows.
 
-SW to PGND is 29.7 pF on 0.25 mm cells and 31.1 pF on 0.5 mm, the walls of 441 and 438 via barrels included. Against the same copper on 1 mm cells
+SW to PGND is 32.2 pF on 0.25 mm cells and 33.7 pF on 0.5 mm, VIN to PGND
+84.1 and 82.5 pF, the walls of 441 and 438 via barrels included. Against the same copper on 1 mm cells
 with the charge an unknown of the AC equations (dense, 2575 cells, 4909 branches):
 
 | Package / body inductance (nH) | No capacitance (MHz) | Charge solved for | Divided between pads | Reference pads |
 |---|---:|---:|---:|---:|
-| 0.0 / 0.0 | 225.2 | -0.99 % | -0.96 % | -5.41 % |
-| 0.3 / 0.3 | 173.1 | -0.93 % | -0.92 % | -3.18 % |
-| 0.6 / 0.5 | 147.4 | -0.89 % | -0.88 % | -2.33 % |
+| 0.0 / 0.0 | 225.2 | -1.07 % | -1.04 % | -5.87 % |
+| 0.3 / 0.3 | 173.1 | -1.01 % | -1.00 % | -3.46 % |
+| 0.6 / 0.5 | 147.4 | -0.97 % | -0.96 % | -2.54 % |
 
-The ringing frequency with the division is within 0.03 % of the direct solve,
-on the reference pads within 4.5 %, and leaving the
-capacitance out costs 1.0 %: on this loop the reference pads are worse than nothing.
+The ringing frequency with the division is within 0.04 % of the direct solve,
+on the reference pads within 4.8 %, and leaving the
+capacitance out costs 1.1 %: on this loop the reference pads are worse than nothing.
 On the finer cells, beside a 20 % change of Q2's output capacitance:
 
-| Cell (mm) | Package / body (nH) | No capacitance (MHz) | Divided | Divided, slab at 4.8 | Reference pads | Output capacitance x 0.8 | x 1.2 |
+| Cell (mm) | Package / body (nH) | No capacitance (MHz) | Divided | Divided, mean permittivity | Reference pads | Output capacitance x 0.8 | x 1.2 |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 0.5 | 0.0 / 0.0 | 226.4 | -1.15 % | -1.26 % | -7.16 % | +11.1 % | -8.3 % |
-| 0.5 | 0.3 / 0.3 | 174.1 | -1.08 % | -1.18 % | -4.02 % | +11.2 % | -8.4 % |
-| 0.5 | 0.6 / 0.5 | 148.1 | -1.03 % | -1.13 % | -2.86 % | +11.3 % | -8.4 % |
-| 0.25 | 0.0 / 0.0 | 217.5 | -1.03 % | -1.13 % | -6.52 % | +11.0 % | -8.2 % |
-| 0.25 | 0.3 / 0.3 | 170.3 | -1.00 % | -1.09 % | -3.82 % | +11.2 % | -8.4 % |
-| 0.25 | 0.6 / 0.5 | 145.8 | -0.97 % | -1.06 % | -2.77 % | +11.3 % | -8.4 % |
+| 0.5 | 0.0 / 0.0 | 226.4 | -1.23 % | -1.15 % | -7.70 % | +11.1 % | -8.3 % |
+| 0.5 | 0.3 / 0.3 | 174.1 | -1.16 % | -1.08 % | -4.34 % | +11.2 % | -8.4 % |
+| 0.5 | 0.6 / 0.5 | 148.1 | -1.11 % | -1.02 % | -3.09 % | +11.3 % | -8.4 % |
+| 0.25 | 0.0 / 0.0 | 217.5 | -1.11 % | -1.03 % | -7.02 % | +11.0 % | -8.2 % |
+| 0.25 | 0.3 / 0.3 | 170.3 | -1.07 % | -0.99 % | -4.13 % | +11.2 % | -8.4 % |
+| 0.25 | 0.6 / 0.5 | 145.8 | -1.04 % | -0.96 % | -2.99 % | +11.3 % | -8.4 % |
 
-The board's capacitance moves the ringing by 1.0 to 1.1 %; 20 % of the output
+The board's capacitance moves the ringing by 1.0 to 1.2 %; 20 % of the output
 capacitance moves it by 8 to 11 %. A measured ringing frequency of this
 board cannot confirm the capacitance: the parts are not known well enough.
 TI's user guide (SNVU545A, figures 6 and 7) shows the node at 2 us per
@@ -1625,8 +1679,8 @@ take one filament through the foil, too few for the resistance at 200 MHz.
 
 The 18 ports on 0.25 mm cells (39629 cells, 111024 branches) take 110 to 136 iterations at 100 to
 400 MHz.
-The capacitance divided between the 18 ports and their references takes 3.56 s on these cells (210 branches),
-and one frequency of the impedance 45 to 57 s.
+The capacitance divided between the 18 ports and their references takes 3.75 s on these cells (210 branches; 3.55 s with the mean permittivity),
+and one frequency of the impedance 49 to 60 s.
 
 ## What is not done
 

@@ -171,7 +171,7 @@ therefore
 
 - runs the export (`export_kicad_step`), reads the `(stackup ...)` section of
   the `.kicad_pcb` (`read_kicad_stackup`, `layers_from_kicad_stackup`; and
-  `dielectric_from_kicad_stackup` for the laminate's permittivity) and
+  `dielectric_from_kicad_stackup` for the laminate's permittivity, layer by layer) and
   builds a body map whose selectors are z windows: the body must *span* the
   laminate (`z_span_mm`), copper must lie *within* its layer's window
   (`z_range_mm`), a barrel must span from the lowest to the highest layer
