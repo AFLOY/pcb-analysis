@@ -1322,6 +1322,244 @@ GCC, 1.13 with AOCC) than the operator does (2.92 and 3.01 times).
 bit, the operator no slower at any thread budget, the solve faster and
 converged).
 
+## Capacitance between conductors (adopted, `SHEET_CAPACITANCE_RESULTS.json`)
+
+**Decision:** adopted. The criteria, set before the measurements, are 5 % of
+error against the references below and 10 % of the time of one impedance
+frequency; it stays within 3.0 % and takes 3.4 %, or 9.7 % divided between the
+pads. The impedance solve is unchanged and still carries no charge; this is a
+second, electrostatic solve over the same copper, and runs only when asked for.
+
+`sheet_capacitance` solves `P q = v` for the charge on the copper, `P`
+Ruehli's coefficients of potential, and sums it per conductor into the
+Maxwell capacitance matrix.
+
+- **Charge sheets.** Every foil carries one at each face, whatever cuts its
+  thickness (`foil_faces`). `P` is one 2D convolution per pair of sheets.
+- **Dielectric.** `BoardDielectric` is a slab with air on both sides, or a
+  medium without end. The slab is a series of images (`images`), checked
+  against the layered boundary-value problem solved directly.
+- **Panels.** The mean of `1/r` over two square cells in closed form within
+  20 cells, `1/r` with the cells' second moments beyond.
+- **Solve.** Block conjugate gradients over all distributions. The
+  preconditioner is a factorised sparse approximate inverse over 3 x 3 cells
+  of every sheet. A symmetrised local inverse was tried first and is
+  indefinite on four-layer copper, where CG broke down.
+- **Loss.** `loss_tangent` enters to first order, `q^T (dP) q`.
+- **Edges.** A uniform grid misses the charge crowding at the copper's edges
+  to first order in the cell. `extrapolate=True` solves on the mesh's cells
+  and on cells half as large, started from the coarser charges, and takes
+  the limit; the contract does so by default.
+
+`port-impedance-problem/v1` takes an optional `dielectric`
+(`relative_permittivity`, `loss_tangent`, and `bottom_z_mm` / `top_z_mm`,
+by default the outer foils' inner faces). `solve_port_capacitance_problem`
+names each piece of copper after the nets of its pads;
+`PortCapacitanceResult.parts()` are the branches `BoardNetwork` takes beside
+the copper's matrix. Copper without a port floats without net charge. The
+matrix is `Q^T V + V^T Q - Q^T P Q`, second order in the charges' error.
+`capacitance_tolerance` (1e-5) is the matrix's: the part of
+`sqrt(C_ii C_jj)` an entry may have left to move when the solve ends.
+
+Accuracy at 0.2 mm cells, capacitance per length:
+
+| Conductors | Reference | pF/m | Mesh cells | Extrapolated |
+|---|---|---:|---:|---:|
+| microstrip pair, 4.8 mm wide, 1.51 mm apart, slab | Hammerstad–Jensen | 146.6 | -0.5 % | +0.2 % |
+| microstrip pair, 1.2 mm wide, 1.51 mm apart, slab | Hammerstad–Jensen | 53.1 | -2.1 % | -0.1 % |
+| microstrip pair, 4.8 mm wide, 0.2 mm apart, slab | Hammerstad–Jensen | 945.1 | -0.6 % | -0.2 % |
+| coplanar pair, 1 mm wide, 0.2 mm apart, 71 um copper, no slab | 2D boundary elements, side walls included | 25.1 | -11.7 % | -3.0 % |
+| coplanar pair, 1 mm wide, 0.2 mm apart, 35 um copper, no slab | 2D boundary elements, side walls included | 23.3 | -9.6 % | -1.8 % |
+| stacked pair, 1 mm wide, 0.2 mm apart, 71 um copper, no slab | 2D boundary elements, side walls included | 60.1 | -4.2 % | -1.5 % |
+| stacked pair, 4.8 mm wide, 0.2 mm apart, 35 um copper, no slab | 2D boundary elements, side walls included | 231.1 | -0.9 % | -0.3 % |
+
+Cost on the four-layer boost stage of `port_impedance_scale_benchmark.py`
+(28,195 cells at 0.25 mm, 5 pieces of copper, AMD Ryzen 7 9700X 8-Core Processor, 8 threads):
+0.16 s and 9 iterations on the mesh's cells, 0.74 s and 15
+extrapolated (medians of five runs). One frequency (30 MHz) of the same board's 30-port
+impedance (one filament, edge strands, tolerance 1e-6) takes 21.7 s, so the
+capacitance adds 3.4 % of one frequency. The 10 % set beforehand are met. Branches in pF, beside cells of a half
+and a quarter extrapolated:
+
+| Branch | Mesh cells | Extrapolated | Finer cells |
+|---|---:|---:|---:|
+| VIN – PGND | 31.077 | 31.484 | 31.554 |
+| VIN – VOUT | 0.032 | 0.033 | 0.033 |
+| VIN – SW | 0.080 | 0.096 | 0.098 |
+| PGND – VOUT | 44.382 | 44.943 | 45.041 |
+| PGND – SW | 13.142 | 13.245 | 13.266 |
+| VOUT – SW | 0.082 | 0.097 | 0.099 |
+
+The largest change against the finer cells is 17.6 % on the mesh's cells and
+2.0 % extrapolated, both on a branch of neighbouring pours one cell apart.
+
+### Where the branches hang
+
+Alone, the capacitance between two conductors joins their reference pads.
+Given the impedance result of the same problem
+(`solve_port_capacitance_problem(..., impedance=...)`, that solve with
+`keep_solutions=True`), it is divided between all the pads:
+
+    C_pq = w_p^T P^-1 w_q
+
+`w_p` (`pad_weights`) is the copper's potential with pad `p` at 1 V and the
+others at 0, read off the port solves with no further field solve. The
+weights over a conductor sum to one, so the pads' matrix adds up to the
+conductors'. This is the first-order term of the charge in the AC equations.
+The weights are taken at the highest solved frequency, their real part, and
+used at all: once the inductance outweighs the resistance they no longer
+move, and the capacitance is one constant matrix that a SPICE netlist could
+hold. Some branches between pads of one conductor are negative; together they
+store energy.
+
+A 40 mm strip pair (6.01 pF) against the transmission line of the same R,
+L and C, error of the input impedance (near, far: the end of the reference
+pads):
+
+| MHz | Length (rad) | Open, near | Open, far | Open, divided | Shorted, no capacitance | Shorted, near | Shorted, far | Shorted, divided |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.002 | 0.0 % | 0.0 % | 0.00 % | 0.0 % | 0.0 % | 0.0 % | 0.00 % |
+| 30 | 0.048 | 0.1 % | 0.2 % | 0.02 % | 0.1 % | 0.2 % | 0.1 % | 0.00 % |
+| 100 | 0.160 | 0.9 % | 1.7 % | 0.21 % | 0.8 % | 1.7 % | 0.8 % | 0.02 % |
+| 200 | 0.319 | 3.5 % | 7.0 % | 0.88 % | 3.4 % | 7.5 % | 3.4 % | 0.06 % |
+| 300 | 0.478 | 8.4 % | 16.4 % | 2.06 % | 7.8 % | 19.6 % | 7.8 % | 0.08 % |
+
+A power stage (915 cells of 0.8 mm: VIN and SW pours and a sense trace over a
+PGND plane) against the same mesh solved with the charge an unknown of the AC
+equations. Loop: the impedance from SW to PGND at the switch, shorted at the
+other end. Sense: what a volt on SW leaves on the sense trace over 1 kohm.
+
+| Gap (mm) | MHz | Loop, reference pads | Loop, DC weights | Loop, impedance weights | Sense, reference pads | Sense, DC weights | Sense, impedance weights |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.2 | 30 | 0.01 % | 0.06 % | 0.00 % | 23.51 % | 4.98 % | 0.25 % |
+| 0.2 | 100 | 0.18 % | 0.70 % | 0.00 % | 185.10 % | 38.13 % | 2.12 % |
+| 0.2 | 200 | 1.71 % | 2.94 % | 0.02 % | 111.69 % | 20.93 % | 1.42 % |
+| 0.2 | 300 | 10.38 % | 7.29 % | 0.10 % | 104.05 % | 15.47 % | 1.62 % |
+| 1.51 | 30 | 0.02 % | 0.01 % | 0.00 % | 0.15 % | 0.03 % | 0.00 % |
+| 1.51 | 100 | 0.22 % | 0.07 % | 0.00 % | 1.79 % | 0.27 % | 0.07 % |
+| 1.51 | 200 | 0.93 % | 0.28 % | 0.00 % | 7.96 % | 1.03 % | 0.36 % |
+| 1.51 | 300 | 2.29 % | 0.63 % | 0.01 % | 20.92 % | 2.45 % | 1.01 % |
+
+- **Reference pads** are right while the copper's own drop does not matter. In
+  a loop closed at its far end they are worse than no capacitance at all when
+  hung at the near end, and at 0.2 mm the coupling into a neighbouring trace
+  is wrong by more than its own size at 100 MHz.
+- **DC weights** (measured, not adopted; in the experiment script only) need
+  no impedance solve, but a direct current spreads over a plane where the
+  return at frequency stays under the trace: at 0.2 mm the loop is worse than
+  on the reference pads up to 200 MHz.
+- **Impedance weights** are what `impedance=` uses.
+
+On the four-layer boost stage the division takes 35 distributions and
+561 branches: 0.36 s on the mesh's cells, 2.11 s extrapolated, 9.7 % of one
+frequency of the impedance. The 10 % are met with little to spare. It is paid once,
+whatever the number of frequencies.
+
+What stays: the board has to be short against the wavelength. An intermediate
+pad on a long conductor, made a port, shortens the sections.
+
+Not modelled: charge on via barrels, solder mask, layers of different
+permittivity (`dielectric_from_kicad_stackup` takes them in series and
+reports the spread), graded grids (refused), CUDA. A cell partly covered by
+copper (`copper_faces_by_layer`) counts as covered.
+
+### The solve
+
+All distributions go through conjugate gradients as one block. The candidate
+measured first, conjugate gradients of its own for every distribution, eight
+side by side (measured, not adopted; tag `work/sheet-capacitance-rebased`),
+takes more than one frequency of the impedance for the division. The same
+35 distributions, extrapolated, both with the tolerance at 1e-5 (the
+candidate's is the residual's), against the block at 1e-11 (`solver` in the
+results):
+
+| | Each alone | Block |
+|---|---:|---:|
+| Time (s) | 28.2 | 2.06 |
+| Iterations, both grids | 63 | 11 |
+| Largest residual | 9.9e-6 | 1.0e-3 |
+| Largest error of an entry over `sqrt(C_ii C_jj)` | 5.1e-10 | 1.3e-6 |
+| The same of the loss | 3.8e-6 | 3.6e-4 |
+| Largest relative error of a branch between conductors | 5.6e-9 | 1.1e-3 |
+| Peak memory added (MiB) | 988 | 684 |
+
+**Decision:** the block, 14 times faster in 69 % of the memory.
+The impedance solve before it peaks at 1323 MiB and keeps 366 of them for its
+solutions, so on this board the division stays below the peak that was there.
+The largest relative error is on the weakest branch, 2.7e-5 of the
+conductors' own capacitances. The loss is first order in the charges and
+loses the most.
+
+- **One block.** Every column steps in the space all of them have searched.
+  Directions that depend on the others (two pads at one potential) are
+  dropped instead of breaking the block down.
+- **Coarse start.** The finer grid starts from a quarter of each coarser
+  charge.
+- **When to stop.** Each step gives what it adds to the matrix; the last two
+  are continued as a geometric series. The residual says little here: it is
+  1.0e-3 when the matrix is within 1.3e-6.
+- **Convolution.** The C++ core's operator of the inductance, with the
+  potential's kernels for both of its axes; SciPy's transforms where the core
+  is not built.
+- **Memory.** Memory is measured in a process of its own for each solve; a second
+  solve in one process finds the pages of the first and shows less. The block
+  is five arrays of a column per distribution, worked on in place. The
+  operator takes four columns at a time (all 35 at once cost more memory in
+  spectra than the block itself), the preconditioner is kept and applied in
+  single precision, and the loss is applied after the iteration's own arrays
+  are gone.
+- **Measured, not adopted.** Solving the finer grid for the conductors only
+  and carrying its edge charges over to the pads by their weights leaves the
+  matrix between pads further off than the mesh's cells alone. The coarser
+  solve's directions as a second level of the preconditioner save no
+  iteration: what is missing on the finer grid sits at the edges.
+
+### A real board: LM5145EVM-HD-20A (`SHEET_CAPACITANCE_EVM_RESULTS.json`)
+
+TI's four-layer layout, read from its KiCad copy by
+`experiments/sheet_capacitance_evm.py`: 34 x 21 mm around the two FETs, a port
+at every pad of Q1, Q2, D1, L2 and the seven input capacitors (18 ports), the
+slab at the stackup's 4.33. **No instrument was used.** The ringing
+frequency of the SW node with the high side on is computed with Q2 as
+485 pF and D1 as 39 pF at 48 V (D1's is its SPICE model's assumption); the
+package and capacitor-body inductances are guesses, hence three rows.
+
+SW to PGND is 29.5 pF on 0.25 mm cells and 30.9 pF on 0.5 mm. Against the same copper on 1 mm cells
+with the charge an unknown of the AC equations (dense, 2575 cells, 4909 branches):
+
+| Package / body inductance (nH) | No capacitance (MHz) | Charge solved for | Divided between pads | Reference pads |
+|---|---:|---:|---:|---:|
+| 0.0 / 0.0 | 225.2 | -0.99 % | -0.96 % | -5.41 % |
+| 0.3 / 0.3 | 173.1 | -0.93 % | -0.92 % | -3.18 % |
+| 0.6 / 0.5 | 147.4 | -0.89 % | -0.88 % | -2.33 % |
+
+The ringing frequency with the division is within 0.03 % of the direct solve,
+on the reference pads within 4.5 %, and leaving the
+capacitance out costs 1.0 %: on this loop the reference pads are worse than nothing.
+On the finer cells, beside a 20 % change of Q2's output capacitance:
+
+| Cell (mm) | Package / body (nH) | No capacitance (MHz) | Divided | Divided, slab at 4.8 | Reference pads | Output capacitance x 0.8 | x 1.2 |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 0.5 | 0.0 / 0.0 | 226.4 | -1.15 % | -1.26 % | -7.11 % | +11.1 % | -8.3 % |
+| 0.5 | 0.3 / 0.3 | 174.1 | -1.07 % | -1.18 % | -3.99 % | +11.2 % | -8.4 % |
+| 0.5 | 0.6 / 0.5 | 148.1 | -1.02 % | -1.12 % | -2.84 % | +11.3 % | -8.4 % |
+| 0.25 | 0.0 / 0.0 | 217.5 | -1.03 % | -1.13 % | -6.49 % | +11.0 % | -8.2 % |
+| 0.25 | 0.3 / 0.3 | 170.3 | -0.99 % | -1.09 % | -3.79 % | +11.2 % | -8.4 % |
+| 0.25 | 0.6 / 0.5 | 145.8 | -0.96 % | -1.05 % | -2.75 % | +11.3 % | -8.4 % |
+
+The board's capacitance moves the ringing by 1.0 to 1.1 %; 20 % of the output
+capacitance moves it by 8 to 11 %. A measured ringing frequency of this
+board cannot confirm the capacitance: the parts are not known well enough.
+TI's user guide (SNVU545A, figures 6 and 7) shows the node at 2 us per
+division, where the frequency cannot be read, so nothing was compared with a
+measurement. The damping of the ringing is not reported either: these runs
+take one filament through the foil, too few for the resistance at 200 MHz.
+
+The 18 ports on 0.25 mm cells (39629 cells, 111024 branches) take 110 to 136 iterations at 100 to
+400 MHz.
+The capacitance divided between the 18 ports and their references takes 2.45 s on these cells (210 branches),
+and one frequency of the impedance 46 to 57 s.
+
 ## What is not done
 
 - The barrel's partial self inductance is taken as a given scalar. Nothing

@@ -21,7 +21,8 @@ in an automated, LLM-driven PCB design workflow.
 ## Features
 
 - **electrical**: 2.5D sheet PEEC for current density, voltage drop and
-  skin effect on multilayer copper; matrix-free FEM for DC conduction and 2D
+  skin effect on multilayer copper, and the capacitance between its nets and
+  pads; matrix-free FEM for DC conduction and 2D
   frequency-domain Maxwell; 3D voxel PEEC (PyPEEC) for thick conductors.
 - **thermal**: steady and transient heat conduction through the board stack,
   with convection, radiation and fixed-temperature boundaries.

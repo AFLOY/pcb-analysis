@@ -1,0 +1,679 @@
+{
+ "schema": "sheet-capacitance-acceptance/v1",
+ "relative_permittivity": 4.3,
+ "accuracy": {
+  "cell_mm": 0.2,
+  "microstrip": [
+   {
+    "width_mm": 4.8,
+    "gap_mm": 1.51,
+    "reference_pf_per_m": 146.64924483223731,
+    "cell": -0.005487485759059774,
+    "extrapolated": 0.001794769017404052
+   },
+   {
+    "width_mm": 1.2,
+    "gap_mm": 1.51,
+    "reference_pf_per_m": 53.10561997861637,
+    "cell": -0.021459695815333357,
+    "extrapolated": -0.0005923602275146322
+   },
+   {
+    "width_mm": 4.8,
+    "gap_mm": 0.2,
+    "reference_pf_per_m": 945.0986277001722,
+    "cell": -0.005548460220484053,
+    "extrapolated": -0.001875625159618699
+   }
+  ],
+  "thick": [
+   {
+    "kind": "coplanar",
+    "width_mm": 1.0,
+    "gap_mm": 0.2,
+    "copper_um": 71.0,
+    "reference_pf_per_m": 25.093102114625154,
+    "reference_change_from_half_the_panels": -2.7512778704830154e-05,
+    "cell": -0.117183509245948,
+    "extrapolated": -0.03049897935050294
+   },
+   {
+    "kind": "coplanar",
+    "width_mm": 1.0,
+    "gap_mm": 0.2,
+    "copper_um": 35.0,
+    "reference_pf_per_m": 23.322301464648493,
+    "reference_change_from_half_the_panels": -2.231610251746119e-05,
+    "cell": -0.09649949197327123,
+    "extrapolated": -0.017706752001357073
+   },
+   {
+    "kind": "stacked",
+    "width_mm": 1.0,
+    "gap_mm": 0.2,
+    "copper_um": 71.0,
+    "reference_pf_per_m": 60.07824648224244,
+    "reference_change_from_half_the_panels": -1.3577237554240895e-05,
+    "cell": -0.04166162066691603,
+    "extrapolated": -0.014834730049501532
+   },
+   {
+    "kind": "stacked",
+    "width_mm": 4.8,
+    "gap_mm": 0.2,
+    "copper_um": 35.0,
+    "reference_pf_per_m": 231.12242890746367,
+    "reference_change_from_half_the_panels": -1.0621302532376475e-05,
+    "cell": -0.008944495004905684,
+    "extrapolated": -0.002698730464605781
+   }
+  ]
+ },
+ "board": {
+  "cell": {
+   "seconds": 0.16146895600104472,
+   "runs": [
+    0.17136523999943165,
+    0.16090171100222506,
+    0.16146895600104472,
+    0.15947064500505803,
+    0.16273385499516735
+   ],
+   "iterations": 9,
+   "residual": 0.0033311631519674376,
+   "nodes": 28195,
+   "pieces_of_copper": 5,
+   "branches_pf": {
+    "VIN|PGND": 31.076680554306105,
+    "VIN|VOUT": 0.0322670785598609,
+    "VIN|SW": 0.08047430686016402,
+    "PGND|VOUT": 44.38190561641673,
+    "PGND|SW": 13.141626744224398,
+    "VOUT|SW": 0.08212708021141554
+   },
+   "largest_branch_change_against_reference": 0.17566736009652129
+  },
+  "extrapolated": {
+   "seconds": 0.7387687330046901,
+   "runs": [
+    0.7423689770002966,
+    0.7463770609974745,
+    0.7181268989952514,
+    0.7387687330046901,
+    0.7186403910018271
+   ],
+   "iterations": 15,
+   "residual": 0.004749501306529607,
+   "nodes": 28195,
+   "pieces_of_copper": 5,
+   "branches_pf": {
+    "VIN|PGND": 31.483534604871657,
+    "VIN|VOUT": 0.03291998281552326,
+    "VIN|SW": 0.09563058619559815,
+    "PGND|VOUT": 44.94274103387294,
+    "PGND|SW": 13.245099480573238,
+    "VOUT|SW": 0.09729993014856521
+   },
+   "largest_branch_change_against_reference": 0.020415128133805416
+  }
+ },
+ "divided": {
+  "0.2": {
+   "gap_mm": 0.2,
+   "nodes": 915,
+   "rows": [
+    {
+     "frequency_hz": 30000000.0,
+     "loop_ohm": 0.5199471707566141,
+     "sense_per_volt": 0.001875625807444882,
+     "reference_pads": {
+      "loop": 0.00010002504869474461,
+      "sense": 0.23512456237605484
+     },
+     "direct_current_weights": {
+      "loop": 0.0006245140834254498,
+      "sense": 0.0498381508176075
+     },
+     "impedance_weights": {
+      "loop": 1.4390828144472262e-06,
+      "sense": 0.0025275103788992446
+     }
+    },
+    {
+     "frequency_hz": 100000000.0,
+     "loop_ohm": 1.768795157236525,
+     "sense_per_volt": 0.0037942187043627723,
+     "reference_pads": {
+      "loop": 0.0017850318539111754,
+      "sense": 1.8509838243092092
+     },
+     "direct_current_weights": {
+      "loop": 0.006984244800431483,
+      "sense": 0.3813350571682969
+     },
+     "impedance_weights": {
+      "loop": 1.1349773670882582e-05,
+      "sense": 0.021174526878256147
+     }
+    },
+    {
+     "frequency_hz": 200000000.0,
+     "loop_ohm": 3.796678381316802,
+     "sense_per_volt": 0.028636805722294312,
+     "reference_pads": {
+      "loop": 0.01710221045942042,
+      "sense": 1.116911317098266
+     },
+     "direct_current_weights": {
+      "loop": 0.029440233627160545,
+      "sense": 0.20930466786696336
+     },
+     "impedance_weights": {
+      "loop": 0.00017757232963750729,
+      "sense": 0.014205233973686381
+     }
+    },
+    {
+     "frequency_hz": 300000000.0,
+     "loop_ohm": 6.4991926979364,
+     "sense_per_volt": 0.08325751078790565,
+     "reference_pads": {
+      "loop": 0.10381755528494141,
+      "sense": 1.0404947581511452
+     },
+     "direct_current_weights": {
+      "loop": 0.07292290981203826,
+      "sense": 0.15470075714778608
+     },
+     "impedance_weights": {
+      "loop": 0.0010398778766080904,
+      "sense": 0.016196451575058123
+     }
+    }
+   ]
+  },
+  "1.51": {
+   "gap_mm": 1.51,
+   "nodes": 915,
+   "rows": [
+    {
+     "frequency_hz": 30000000.0,
+     "loop_ohm": 0.7185854109851181,
+     "sense_per_volt": 0.015427199323271157,
+     "reference_pads": {
+      "loop": 0.00019312634608510302,
+      "sense": 0.0015263097638253292
+     },
+     "direct_current_weights": {
+      "loop": 6.393737243257425e-05,
+      "sense": 0.00025232519701839836
+     },
+     "impedance_weights": {
+      "loop": 1.6420443266190782e-07,
+      "sense": 4.571112863741737e-05
+     }
+    },
+    {
+     "frequency_hz": 100000000.0,
+     "loop_ohm": 2.402621308108373,
+     "sense_per_volt": 0.04095351292118222,
+     "reference_pads": {
+      "loop": 0.0022000370457601285,
+      "sense": 0.017885991562554576
+     },
+     "direct_current_weights": {
+      "loop": 0.0006977150374223404,
+      "sense": 0.0026521208721582514
+     },
+     "impedance_weights": {
+      "loop": 1.0359293731186732e-06,
+      "sense": 0.0006947584891893065
+     }
+    },
+    {
+     "frequency_hz": 200000000.0,
+     "loop_ohm": 4.85402529116933,
+     "sense_per_volt": 0.052829598395174995,
+     "reference_pads": {
+      "loop": 0.009332584702101424,
+      "sense": 0.07957754578730279
+     },
+     "direct_current_weights": {
+      "loop": 0.0027630611416236107,
+      "sense": 0.010282391853660984
+     },
+     "impedance_weights": {
+      "loop": 1.4006895329627463e-05,
+      "sense": 0.003616127212035244
+     }
+    },
+    {
+     "frequency_hz": 300000000.0,
+     "loop_ohm": 7.406773216782636,
+     "sense_per_volt": 0.05150778585061695,
+     "reference_pads": {
+      "loop": 0.02289948810164152,
+      "sense": 0.20919317227951006
+     },
+     "direct_current_weights": {
+      "loop": 0.006295624453053116,
+      "sense": 0.02453855959565357
+     },
+     "impedance_weights": {
+      "loop": 7.269395315755855e-05,
+      "sense": 0.010058640786077275
+     }
+    }
+   ]
+  }
+ },
+ "impedance": {
+  "seconds": 21.74234725200222,
+  "peak_memory_mib": 1323.14453125,
+  "kept_memory_mib": 366.29296875,
+  "ports": 30,
+  "frequency_hz": 30000000.0,
+  "settings": {
+   "maximum_filaments": 1,
+   "relative_tolerance": 1e-06
+  },
+  "divided": {
+   "cell": {
+    "seconds": 0.35589673899812624,
+    "runs": [
+     0.36099625100177946,
+     0.3469654389991774,
+     0.35589673899812624,
+     0.3658224299942958,
+     0.3519690180037287
+    ],
+    "iterations": 6,
+    "residual": 0.0005073009984343608,
+    "distributions": 35,
+    "branches": 561,
+    "smallest_eigenvalue_over_largest": 0.0026164483127477578
+   },
+   "extrapolated": {
+    "seconds": 2.1075331200045184,
+    "runs": [
+     2.115026099003444,
+     2.1075331200045184,
+     2.0985362360006548,
+     2.105017579997366,
+     2.111539512996387
+    ],
+    "iterations": 11,
+    "residual": 0.0009971882436897582,
+    "distributions": 35,
+    "branches": 561,
+    "smallest_eigenvalue_over_largest": 0.0031302973592969227
+   }
+  }
+ },
+ "lumped": {
+  "capacitance_pf": 6.009215293924013,
+  "length_mm": 40.0,
+  "rows": [
+   {
+    "frequency_hz": 1000000.0,
+    "electrical_length_rad": 0.001611460145059123,
+    "short": {
+     "line_ohm": 0.06908437585331025,
+     "lumped_reference_near": 1.738949310011106e-06,
+     "no_capacitance_reference_near": 8.694726318134263e-07,
+     "lumped_reference_far": 8.694726320368075e-07,
+     "no_capacitance_reference_far": 8.694726320368075e-07,
+     "divided_reference_far": 2.1652204850077915e-08
+    },
+    "open": {
+     "line_ohm": 26485.122958433407,
+     "lumped_reference_near": 8.694813995727417e-07,
+     "lumped_reference_far": 1.7389382941141915e-06,
+     "divided_reference_far": 2.6205445908404957e-07
+    }
+   },
+   {
+    "frequency_hz": 30000000.0,
+    "electrical_length_rad": 0.04787922277136511,
+    "short": {
+     "line_ohm": 2.025405081144683,
+     "lumped_reference_near": 0.0015316904710255812,
+     "no_capacitance_reference_near": 0.0007642648263561701,
+     "lumped_reference_far": 0.000764264826355948,
+     "no_capacitance_reference_far": 0.0007642648263561701,
+     "divided_reference_far": 1.892747276422206e-05
+    },
+    "open": {
+     "line_ohm": 882.163484729903,
+     "lumped_reference_near": 0.0007648493614811544,
+     "lumped_reference_far": 0.0015293480326232535,
+     "divided_reference_far": 0.00019122462605256405
+    }
+   },
+   {
+    "frequency_hz": 100000000.0,
+    "electrical_length_rad": 0.15952362989332147,
+    "short": {
+     "line_ohm": 6.797653348464981,
+     "lumped_reference_near": 0.017393414253992465,
+     "no_capacitance_reference_near": 0.008497034281129929,
+     "lumped_reference_far": 0.008497034281129929,
+     "no_capacitance_reference_far": 0.008497034281129929,
+     "divided_reference_far": 0.0001985412850148915
+    },
+    "open": {
+     "line_ohm": 262.6010124828912,
+     "lumped_reference_near": 0.008569852397677576,
+     "lumped_reference_far": 0.017096056351996132,
+     "divided_reference_far": 0.0021384226909625563
+    }
+   },
+   {
+    "frequency_hz": 200000000.0,
+    "electrical_length_rad": 0.31900006320163504,
+    "short": {
+     "line_ohm": 13.952295117087823,
+     "lumped_reference_near": 0.07526766737187114,
+     "no_capacitance_reference_near": 0.03415273459095822,
+     "lumped_reference_far": 0.03415273459095844,
+     "no_capacitance_reference_far": 0.03415273459095833,
+     "divided_reference_far": 0.0006343972657800452
+    },
+    "open": {
+     "line_ohm": 127.90303281234054,
+     "lumped_reference_near": 0.03536038726325499,
+     "lumped_reference_far": 0.06999901103894553,
+     "divided_reference_far": 0.008772656425420815
+    }
+   },
+   {
+    "frequency_hz": 300000000.0,
+    "electrical_length_rad": 0.4784686509191423,
+    "short": {
+     "line_ohm": 21.908996212434523,
+     "lumped_reference_near": 0.19639113062669436,
+     "no_capacitance_reference_near": 0.07750142495513299,
+     "lumped_reference_far": 0.07750142495513287,
+     "no_capacitance_reference_far": 0.07750142495513287,
+     "divided_reference_far": 0.000769917771266999
+    },
+    "open": {
+     "line_ohm": 81.44170158935063,
+     "lumped_reference_near": 0.08401251030499061,
+     "lumped_reference_far": 0.16415296774842977,
+     "divided_reference_far": 0.02064178945968051
+    }
+   }
+  ]
+ },
+ "reference": {
+  "seconds": 5.150827219003986,
+  "runs": [
+   6.488675737004087,
+   5.605948454001918,
+   5.150352632001159,
+   5.150827219003986,
+   5.138097396004014
+  ],
+  "iterations": 22,
+  "residual": 0.013367287310732006,
+  "nodes": 28195,
+  "pieces_of_copper": 5,
+  "branches_pf": {
+   "VIN|PGND": 31.553916821412265,
+   "VIN|VOUT": 0.032848734439599174,
+   "VIN|SW": 0.0976235841754207,
+   "PGND|VOUT": 45.04106250195877,
+   "PGND|SW": 13.265819438584371,
+   "VOUT|SW": 0.09928227951928997
+  }
+ },
+ "solver": {
+  "each_alone_at": "work/sheet-capacitance-rebased",
+  "distributions": 35,
+  "nodes": 28195,
+  "block": {
+   "seconds": 2.0607778699995833,
+   "runs": [
+    2.0801546739967307,
+    2.0607778699995833,
+    2.059743662997789,
+    2.048720413004048,
+    2.070169008002267
+   ],
+   "iterations": 11,
+   "residual": 0.0009971882436897582,
+   "peak_memory_mib": 684.0546875,
+   "against_converged": {
+    "c_f": {
+     "largest_over_sqrt_of_diagonal": 1.342313057523291e-06
+    },
+    "loss_f": {
+     "largest_over_sqrt_of_diagonal": 0.0003608884275910504
+    },
+    "conductors": [
+     {
+      "branch": "VIN|PGND",
+      "coupling": 0.49922774437313744,
+      "relative_error": -6.088988981911569e-07
+     },
+     {
+      "branch": "VIN|VOUT",
+      "coupling": 0.0003089755839221798,
+      "relative_error": 0.00013338444621147083
+     },
+     {
+      "branch": "VIN|SW",
+      "coupling": 0.003886884505810701,
+      "relative_error": 1.070620760756924e-05
+     },
+     {
+      "branch": "VIN|floating",
+      "coupling": 0.5153346352084468,
+      "relative_error": -5.676724501579855e-08
+     },
+     {
+      "branch": "PGND|VOUT",
+      "coupling": 0.701492884021501,
+      "relative_error": -1.188575322830232e-06
+     },
+     {
+      "branch": "PGND|SW",
+      "coupling": 0.37936922992523536,
+      "relative_error": -9.682290291745943e-07
+     },
+     {
+      "branch": "PGND|floating",
+      "coupling": 0.006749784105980998,
+      "relative_error": -3.0328239026822246e-06
+     },
+     {
+      "branch": "VOUT|SW",
+      "coupling": 0.0038588313501422495,
+      "relative_error": -4.269337064322087e-06
+     },
+     {
+      "branch": "VOUT|floating",
+      "coupling": 0.000159083430603259,
+      "relative_error": 0.00014569575524081557
+     },
+     {
+      "branch": "SW|floating",
+      "coupling": 2.672575554193027e-05,
+      "relative_error": 0.0010771801901943157
+     }
+    ]
+   }
+  },
+  "each_alone": {
+   "seconds": 28.175067696996848,
+   "runs": [
+    28.175067696996848
+   ],
+   "iterations": 63,
+   "residual": 9.916061736746914e-06,
+   "peak_memory_mib": 987.86328125,
+   "against_converged": {
+    "c_f": {
+     "largest_over_sqrt_of_diagonal": 5.09657661816758e-10
+    },
+    "loss_f": {
+     "largest_over_sqrt_of_diagonal": 3.843091960644535e-06
+    },
+    "conductors": [
+     {
+      "branch": "VIN|PGND",
+      "coupling": 0.49922774437313744,
+      "relative_error": -2.151112621362472e-11
+     },
+     {
+      "branch": "VIN|VOUT",
+      "coupling": 0.0003089755839221798,
+      "relative_error": -5.572792782793101e-09
+     },
+     {
+      "branch": "VIN|SW",
+      "coupling": 0.003886884505810701,
+      "relative_error": -1.2961482998008478e-09
+     },
+     {
+      "branch": "VIN|floating",
+      "coupling": 0.5153346352084468,
+      "relative_error": -8.926415162591184e-12
+     },
+     {
+      "branch": "PGND|VOUT",
+      "coupling": 0.701492884021501,
+      "relative_error": -2.7441715566567382e-11
+     },
+     {
+      "branch": "PGND|SW",
+      "coupling": 0.37936922992523536,
+      "relative_error": -2.4998780823182187e-11
+     },
+     {
+      "branch": "PGND|floating",
+      "coupling": 0.006749784105980998,
+      "relative_error": -2.7156399351468963e-10
+     },
+     {
+      "branch": "VOUT|SW",
+      "coupling": 0.0038588313501422495,
+      "relative_error": 1.7401857732579629e-10
+     },
+     {
+      "branch": "VOUT|floating",
+      "coupling": 0.000159083430603259,
+      "relative_error": -4.722225055431295e-09
+     },
+     {
+      "branch": "SW|floating",
+      "coupling": 2.672575554193027e-05,
+      "relative_error": 3.644085033727151e-11
+     }
+    ]
+   }
+  },
+  "converged": {
+   "seconds": 3.818317911005579,
+   "runs": [
+    3.818317911005579
+   ],
+   "iterations": 23,
+   "residual": 9.087976133035973e-07,
+   "peak_memory_mib": 684.1484375
+  }
+ },
+ "decision": {
+  "status": "adopted",
+  "criteria": {
+   "largest_error": 0.05,
+   "share_of_one_impedance_frequency": 0.1
+  },
+  "largest_error": 0.03049897935050294,
+  "share_of_one_impedance_frequency": 0.033978333822106445,
+  "meets_criteria": true,
+  "divided_between_pads": {
+   "share_of_one_impedance_frequency": 0.0969321801173256,
+   "meets_criteria": true
+  },
+  "solver": {
+   "status": "the block adopted, each distribution alone not",
+   "each_alone_over_block_seconds": 13.672054667882543,
+   "each_alone_over_block_peak_memory": 1.4441291015201179,
+   "largest_branch_error": 0.0010771801901943157
+  }
+ },
+ "environment": {
+  "accuracy": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-27T04:49:54+00:00"
+  },
+  "board": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-27T04:49:52+00:00"
+  },
+  "divided": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-27T04:50:02+00:00"
+  },
+  "impedance": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-27T04:49:47+00:00"
+  },
+  "lumped": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-27T04:49:57+00:00"
+  },
+  "reference": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-27T04:50:20+00:00"
+  },
+  "solver": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-27T04:49:13+00:00"
+  }
+ }
+}

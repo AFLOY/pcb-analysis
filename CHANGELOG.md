@@ -14,6 +14,16 @@ Versions before 0.7.0 were not tagged; see the Git history.
   instead of 14.3 s on an A100; tolerance 1e-9). Fine cells at 1 MHz and
   below can take up to 26 % longer, 36 % on CUDA. Answers agree within the solver tolerance, not to the bit
   (docs/SHEET_NEAR_COUPLING_RESULTS.json).
+- **The capacitance between the nets of a board.** `port-impedance-problem/v1` takes an optional
+  `dielectric`, and `solve_port_capacitance_problem` gives the static capacitance matrix of the same
+  copper, its dielectric loss included, as the branches `BoardNetwork` takes beside the impedance
+  (`DielectricCapacitance`). Given the impedance result it divides the capacitance between all the
+  pads. On the four-layer boost stage (28,195 cells, 30 ports, Ryzen 7 9700X, 8 threads) the
+  conductors' matrix takes 0.7 s and the pads' 2.1 s, beside 22 s for one frequency of the impedance;
+  the error against closed forms and a 2D field solve is within 3.0 % at 0.2 mm cells. The impedance
+  is unchanged. CPU only (docs/SHEET_CAPACITANCE_RESULTS.json).
+- **`dielectric_from_kicad_stackup`** reads the laminate's permittivity and loss tangent from a
+  `.kicad_pcb`.
 
 ## 0.15.0
 

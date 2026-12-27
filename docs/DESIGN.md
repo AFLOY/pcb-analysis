@@ -115,6 +115,7 @@ sum the same in every process.
 | Sheet PEEC CUDA execution | `sheet_peec/sheet_cuda.py` | implemented; no CPU fallback |
 | Physical CUDA PyPEEC path | `voxel_peec/cuda_pypeec.py` | layer-agnostic executor; mapping-dependent |
 | Port-impedance schema mapping | `sheet_peec/port_impedance_contract.py` | implemented; CPU only |
+| Capacitance between conductors and pads | `sheet_peec/{sheet_capacitance,port_capacitance_contract}.py` | implemented; CPU only |
 
 ## Current-field integration contract (used by plane_opt)
 
@@ -129,7 +130,12 @@ Routed copper whose pads are ports goes through `port-impedance-problem/v1`
 and `port_impedance_contract.solve_port_impedance_problem()`: the same
 conductor statement, pads with their part and net, each port's reference pad,
 and the frequencies.  It returns one pad-port impedance matrix per frequency
-for `electrical.port_network.BoardNetwork` (docs/SHEET_PEEC.md).
+for `electrical.port_network.BoardNetwork` (docs/SHEET_PEEC.md).  With a
+`dielectric` in the same mapping,
+`port_capacitance_contract.solve_port_capacitance_problem()` gives the
+capacitance between its conductors, or between its pads, as branches of that
+network: an electrostatic solve beside the impedance, which stays free of
+charge.
 
 ## Matrix-free MPIR-FEM boundary
 
