@@ -1149,5 +1149,481 @@
    "supported": "coarse vs fine FEM mesh (fem_cases.jsonl): DC within 0.11 %, 214 kHz within 0.19 % (pair_edge 0.73297 vs 0.73161; cluster 0.13 %, others under 0.07 %); the pair case has no second mesh in the files found",
    "note": "checked against fem_cases.jsonl; 0.15 % is slightly low for pair_edge at 214 kHz"
   }
- ]
+ ],
+ "inductance": {
+  "measured_utc": "2026-12-27T10:03:27+00:00",
+  "environment": {
+   "device": "CPU",
+   "platform": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1"
+  },
+  "what": "the inductance of relief and big less that of cluster, which enter and leave the same ports: an open path's own depends on the gauge and the FEM's box, the difference does not",
+  "settings": "the uniform solve's defaults (edge strands, face coverage, thickness_model auto), relative_tolerance 1e-10",
+  "rows": [
+   {
+    "case": "big",
+    "less": "cluster",
+    "freq_hz": 214358.0,
+    "pitch_mm": 0.05,
+    "sheet_nh": 0.1792144086234959,
+    "fem_nh": 0.18334569555304547,
+    "difference_nh": -0.00413128692954956
+   },
+   {
+    "case": "big",
+    "less": "cluster",
+    "freq_hz": 214358.0,
+    "pitch_mm": 0.1,
+    "sheet_nh": 0.17478926382903293,
+    "fem_nh": 0.18334569555304547,
+    "difference_nh": -0.008556431724012548
+   },
+   {
+    "case": "big",
+    "less": "cluster",
+    "freq_hz": 214358.0,
+    "pitch_mm": 0.2,
+    "sheet_nh": 0.1635939595594884,
+    "fem_nh": 0.18334569555304547,
+    "difference_nh": -0.019751735993557062
+   },
+   {
+    "case": "big",
+    "less": "cluster",
+    "freq_hz": 214358.0,
+    "pitch_mm": 0.25,
+    "sheet_nh": 0.1337518841661005,
+    "fem_nh": 0.18334569555304547,
+    "difference_nh": -0.049593811386944964
+   },
+   {
+    "case": "big",
+    "less": "cluster",
+    "freq_hz": 1000000.0,
+    "pitch_mm": 0.1,
+    "sheet_nh": 0.18355836602144482,
+    "fem_nh": 0.19140632191750795,
+    "difference_nh": -0.00784795589606313
+   },
+   {
+    "case": "relief",
+    "less": "cluster",
+    "freq_hz": 214358.0,
+    "pitch_mm": 0.05,
+    "sheet_nh": 0.1326371006248177,
+    "fem_nh": 0.14114725266521644,
+    "difference_nh": -0.008510152040398733
+   },
+   {
+    "case": "relief",
+    "less": "cluster",
+    "freq_hz": 214358.0,
+    "pitch_mm": 0.1,
+    "sheet_nh": 0.11625240247247781,
+    "fem_nh": 0.14114725266521644,
+    "difference_nh": -0.024894850192738627
+   },
+   {
+    "case": "relief",
+    "less": "cluster",
+    "freq_hz": 214358.0,
+    "pitch_mm": 0.2,
+    "sheet_nh": 0.10305424615292846,
+    "fem_nh": 0.14114725266521644,
+    "difference_nh": -0.038093006512287975
+   },
+   {
+    "case": "relief",
+    "less": "cluster",
+    "freq_hz": 214358.0,
+    "pitch_mm": 0.25,
+    "sheet_nh": 0.10036760691778124,
+    "fem_nh": 0.14114725266521644,
+    "difference_nh": -0.0407796457474352
+   },
+   {
+    "case": "relief",
+    "less": "cluster",
+    "freq_hz": 1000000.0,
+    "pitch_mm": 0.1,
+    "sheet_nh": 0.12571259989740735,
+    "fem_nh": 0.14952906566698188,
+    "difference_nh": -0.023816465769574524
+   }
+  ],
+  "not_measured": [
+   "The inductance of a closed loop (a capacitor, its vias and the planes) against a 3D FEM.",
+   "pair and pair_edge: the FEM of pair kept no inductance, and pair_edge has no other case with its ports."
+  ]
+ },
+ "around_the_barrel": {
+  "measured_utc": "2026-12-27T10:36:09+00:00",
+  "environment": {
+   "device": "CPU",
+   "platform": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1"
+  },
+  "what": "the barrel cut into lengths by rings of its wall cells, which let current move around it between the foils, against the same rings of 1e9 times the resistance",
+  "settings": "rings of the wall's sheet resistance along the arc (rho * pitch * pi/4 / 25 um), 0.8 of a length tall, one filament through every layer, edge_strands off, relative_tolerance 1e-9",
+  "rows": [
+   {
+    "case": "big",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 0.0,
+    "R_mohm": 1.1803,
+    "R_with_rings_mohm": 1.1797,
+    "R_change_pct": -0.05,
+    "L_change_nh": null
+   },
+   {
+    "case": "big",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 214358.0,
+    "R_mohm": 1.2654,
+    "R_with_rings_mohm": 1.2652,
+    "R_change_pct": -0.022,
+    "L_change_nh": 8e-05
+   },
+   {
+    "case": "big",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 1000000.0,
+    "R_mohm": 1.408,
+    "R_with_rings_mohm": 1.4083,
+    "R_change_pct": 0.018,
+    "L_change_nh": -0.0
+   },
+   {
+    "case": "big",
+    "pitch_mm": 0.1,
+    "rings": 11,
+    "freq_hz": 1000000.0,
+    "R_mohm": 1.405,
+    "R_with_rings_mohm": 1.4049,
+    "R_change_pct": -0.013,
+    "L_change_nh": 2e-05
+   },
+   {
+    "case": "big",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 0.0,
+    "R_mohm": 1.1754,
+    "R_with_rings_mohm": 1.1747,
+    "R_change_pct": -0.061,
+    "L_change_nh": null
+   },
+   {
+    "case": "big",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 214358.0,
+    "R_mohm": 1.2602,
+    "R_with_rings_mohm": 1.2598,
+    "R_change_pct": -0.029,
+    "L_change_nh": 0.0001
+   },
+   {
+    "case": "big",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 1000000.0,
+    "R_mohm": 1.4051,
+    "R_with_rings_mohm": 1.405,
+    "R_change_pct": -0.01,
+    "L_change_nh": 1e-05
+   },
+   {
+    "case": "cluster",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 0.0,
+    "R_mohm": 0.8486,
+    "R_with_rings_mohm": 0.8481,
+    "R_change_pct": -0.055,
+    "L_change_nh": null
+   },
+   {
+    "case": "cluster",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 214358.0,
+    "R_mohm": 0.939,
+    "R_with_rings_mohm": 0.9387,
+    "R_change_pct": -0.03,
+    "L_change_nh": 8e-05
+   },
+   {
+    "case": "cluster",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 1000000.0,
+    "R_mohm": 1.1278,
+    "R_with_rings_mohm": 1.128,
+    "R_change_pct": 0.014,
+    "L_change_nh": -0.0
+   },
+   {
+    "case": "cluster",
+    "pitch_mm": 0.1,
+    "rings": 11,
+    "freq_hz": 1000000.0,
+    "R_mohm": 1.1338,
+    "R_with_rings_mohm": 1.1338,
+    "R_change_pct": 0.0,
+    "L_change_nh": 4e-05
+   },
+   {
+    "case": "cluster",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 0.0,
+    "R_mohm": 0.8437,
+    "R_with_rings_mohm": 0.843,
+    "R_change_pct": -0.077,
+    "L_change_nh": null
+   },
+   {
+    "case": "cluster",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 214358.0,
+    "R_mohm": 0.934,
+    "R_with_rings_mohm": 0.9336,
+    "R_change_pct": -0.044,
+    "L_change_nh": 0.00011
+   },
+   {
+    "case": "cluster",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 1000000.0,
+    "R_mohm": 1.1338,
+    "R_with_rings_mohm": 1.1338,
+    "R_change_pct": -0.001,
+    "L_change_nh": -0.0
+   },
+   {
+    "case": "pair",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 0.0,
+    "R_mohm": 0.5865,
+    "R_with_rings_mohm": 0.5864,
+    "R_change_pct": -0.023,
+    "L_change_nh": null
+   },
+   {
+    "case": "pair",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 214358.0,
+    "R_mohm": 0.7334,
+    "R_with_rings_mohm": 0.7334,
+    "R_change_pct": -0.008,
+    "L_change_nh": 3e-05
+   },
+   {
+    "case": "pair",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 1000000.0,
+    "R_mohm": 0.9284,
+    "R_with_rings_mohm": 0.9285,
+    "R_change_pct": 0.012,
+    "L_change_nh": 1e-05
+   },
+   {
+    "case": "pair",
+    "pitch_mm": 0.1,
+    "rings": 11,
+    "freq_hz": 1000000.0,
+    "R_mohm": 0.93,
+    "R_with_rings_mohm": 0.93,
+    "R_change_pct": -0.003,
+    "L_change_nh": 2e-05
+   },
+   {
+    "case": "pair",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 0.0,
+    "R_mohm": 0.5834,
+    "R_with_rings_mohm": 0.5832,
+    "R_change_pct": -0.032,
+    "L_change_nh": null
+   },
+   {
+    "case": "pair",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 214358.0,
+    "R_mohm": 0.7325,
+    "R_with_rings_mohm": 0.7325,
+    "R_change_pct": -0.011,
+    "L_change_nh": 3e-05
+   },
+   {
+    "case": "pair",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 1000000.0,
+    "R_mohm": 0.93,
+    "R_with_rings_mohm": 0.93,
+    "R_change_pct": -0.001,
+    "L_change_nh": 1e-05
+   },
+   {
+    "case": "pair_edge",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 0.0,
+    "R_mohm": 0.5873,
+    "R_with_rings_mohm": 0.5872,
+    "R_change_pct": -0.023,
+    "L_change_nh": null
+   },
+   {
+    "case": "pair_edge",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 214358.0,
+    "R_mohm": 0.7269,
+    "R_with_rings_mohm": 0.7268,
+    "R_change_pct": -0.02,
+    "L_change_nh": -0.00014
+   },
+   {
+    "case": "pair_edge",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 1000000.0,
+    "R_mohm": 0.9142,
+    "R_with_rings_mohm": 0.9147,
+    "R_change_pct": 0.05,
+    "L_change_nh": -0.00017
+   },
+   {
+    "case": "pair_edge",
+    "pitch_mm": 0.1,
+    "rings": 11,
+    "freq_hz": 1000000.0,
+    "R_mohm": 0.9126,
+    "R_with_rings_mohm": 0.9131,
+    "R_change_pct": 0.049,
+    "L_change_nh": -0.00016
+   },
+   {
+    "case": "pair_edge",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 0.0,
+    "R_mohm": 0.5842,
+    "R_with_rings_mohm": 0.584,
+    "R_change_pct": -0.032,
+    "L_change_nh": null
+   },
+   {
+    "case": "pair_edge",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 214358.0,
+    "R_mohm": 0.7254,
+    "R_with_rings_mohm": 0.7252,
+    "R_change_pct": -0.03,
+    "L_change_nh": -0.00016
+   },
+   {
+    "case": "pair_edge",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 1000000.0,
+    "R_mohm": 0.9126,
+    "R_with_rings_mohm": 0.9131,
+    "R_change_pct": 0.055,
+    "L_change_nh": -0.00018
+   },
+   {
+    "case": "relief",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 0.0,
+    "R_mohm": 1.4037,
+    "R_with_rings_mohm": 1.4036,
+    "R_change_pct": -0.008,
+    "L_change_nh": null
+   },
+   {
+    "case": "relief",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 214358.0,
+    "R_mohm": 1.486,
+    "R_with_rings_mohm": 1.486,
+    "R_change_pct": -0.004,
+    "L_change_nh": 1e-05
+   },
+   {
+    "case": "relief",
+    "pitch_mm": 0.05,
+    "rings": 5,
+    "freq_hz": 1000000.0,
+    "R_mohm": 1.6338,
+    "R_with_rings_mohm": 1.6344,
+    "R_change_pct": 0.034,
+    "L_change_nh": -0.0
+   },
+   {
+    "case": "relief",
+    "pitch_mm": 0.1,
+    "rings": 11,
+    "freq_hz": 1000000.0,
+    "R_mohm": 1.6258,
+    "R_with_rings_mohm": 1.6259,
+    "R_change_pct": 0.002,
+    "L_change_nh": 3e-05
+   },
+   {
+    "case": "relief",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 0.0,
+    "R_mohm": 1.3901,
+    "R_with_rings_mohm": 1.3899,
+    "R_change_pct": -0.014,
+    "L_change_nh": null
+   },
+   {
+    "case": "relief",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 214358.0,
+    "R_mohm": 1.4722,
+    "R_with_rings_mohm": 1.4721,
+    "R_change_pct": -0.01,
+    "L_change_nh": 3e-05
+   },
+   {
+    "case": "relief",
+    "pitch_mm": 0.1,
+    "rings": 5,
+    "freq_hz": 1000000.0,
+    "R_mohm": 1.6259,
+    "R_with_rings_mohm": 1.626,
+    "R_change_pct": 0.004,
+    "L_change_nh": 1e-05
+   }
+  ],
+  "decision": {
+   "adopted": false,
+   "reason": "it moves the inductance by at most 0.0002 nH and the resistance by at most 0.08 %, where the inductance between the shapes is 0.008 to 0.025 nH off the FEM at 0.1 mm"
+  }
+ }
 }
