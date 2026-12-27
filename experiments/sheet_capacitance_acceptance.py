@@ -9,16 +9,18 @@
 - ``divided``: a power stage over its plane against the same mesh solved with the charge an unknown of the AC
   equations (dense): the capacitance on the reference pads, divided by the potentials of a direct current, and by those
   of the impedance solve.
+- ``solver``: the board's capacitance divided between the pads by the solve of now and by the one before it (every
+  distribution on its own, read from the commit ``FORMER``): time, steps, residual, peak memory and the matrices' difference.
 
 Each part is a run of its own (``--part``), and ``--merge`` puts them together with the decision:
 
-    for part in accuracy board reference lumped divided impedance; do
+    for part in accuracy board reference lumped divided impedance solver; do
         .venv/bin/python experiments/sheet_capacitance_acceptance.py --part $part --out benchmark-results/sheet_capacitance_$part.json
     done
     .venv/bin/python experiments/sheet_capacitance_acceptance.py --merge benchmark-results/sheet_capacitance_*.json \\
         --out docs/SHEET_CAPACITANCE_RESULTS.json
 
-``board`` and ``impedance`` are timed and need the machine to themselves.
+``board``, ``impedance`` and ``solver`` are timed and need the machine to themselves.
 """
 from __future__ import annotations
 
@@ -26,8 +28,10 @@ import argparse
 import json
 import math
 import platform
+import subprocess
 import sys
 import time
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -44,6 +48,7 @@ from electrical.sheet_peec import (  # noqa: E402
     BoardDielectric, PortImpedanceProblem, SheetInductanceOperator, SheetLayer, SheetMesh, SheetStackup, capacitance_matrix,
     solve_port_capacitance_problem, solve_port_impedance_problem,
 )
+from electrical.sheet_peec import port_capacitance_contract  # noqa: E402
 from electrical.sheet_peec.sheet_capacitance import VACUUM_PERMITTIVITY, conductor_labels  # noqa: E402
 from electrical.threads import thread_budget_scope  # noqa: E402
 
@@ -51,6 +56,7 @@ PITCH = 0.2e-3
 EPS = 4.3
 BOARD_HZ = 30e6
 ACCURACY, COST = 0.05, 0.10          # the criteria: relative error of the extrapolated matrix, share of an impedance solve
+FORMER = "5adadad"                   # the last commit whose capacitance_matrix solved every distribution on its own
 VARIANTS = {"cell": {}, "extrapolated": {"extrapolate": True}}
 
 
@@ -160,10 +166,12 @@ def _board_problem() -> PortImpedanceProblem:
 
 def _board_run(threads: int, settings: dict) -> dict:
     with thread_budget_scope(threads):
-        result = solve_port_capacitance_problem(_board_problem(), settings)
+        results = [solve_port_capacitance_problem(_board_problem(), settings) for _ in range(5)]
+    result, runs = results[-1], [r.metrics["seconds"] for r in results]
     matrix = result.between_conductors()
     return {
-        **{key: result.metrics[key] for key in ("seconds", "iterations", "residual", "nodes")},
+        "seconds": float(np.median(runs)), "runs": runs,
+        **{key: result.metrics[key] for key in ("iterations", "residual", "nodes")},
         "pieces_of_copper": len(result.conductors),
         "branches_pf": {f"{a}|{b}": matrix.between(a, b) * 1e12
                         for i, a in enumerate(matrix.names) for b in matrix.names[i + 1 :]},
@@ -190,15 +198,77 @@ def impedance(threads: int) -> dict:
         print(f"impedance {seconds:.1f} s", flush=True)
         divided = {}
         for name, options in (("cell", {"capacitance_extrapolate": False}), ("extrapolated", {})):
-            result = solve_port_capacitance_problem(_board_problem(), options, impedance=copper)
+            results = [solve_port_capacitance_problem(_board_problem(), options, impedance=copper) for _ in range(5)]
+            result, runs = results[-1], [r.metrics["seconds"] for r in results]
             matrix = result.between_pads()
             divided[name] = {
-                **{key: result.metrics[key] for key in ("seconds", "iterations", "residual")},
+                "seconds": float(np.median(runs)), "runs": runs,
+                **{key: result.metrics[key] for key in ("iterations", "residual")},
                 "distributions": len(result.pads.names), "branches": len(result.parts()),
                 "smallest_eigenvalue_over_largest": float(np.divide(*np.linalg.eigvalsh(matrix.c_f)[[1, -1]])),
             }
             print(name, divided[name], flush=True)
     return {"seconds": seconds, "ports": len(copper.ports), "frequency_hz": BOARD_HZ, "settings": settings, "divided": divided}
+
+
+def _former_capacitance_matrix():
+    source = subprocess.run(["git", "show", f"{FORMER}:src/electrical/sheet_peec/sheet_capacitance.py"], cwd=ROOT, check=True,
+                            capture_output=True, text=True).stdout
+    module = types.ModuleType("electrical.sheet_peec.former_sheet_capacitance")
+    module.__package__ = "electrical.sheet_peec"
+    sys.modules[module.__name__] = module                             # its dataclasses look their module up
+    exec(compile(source, module.__name__, "exec"), module.__dict__)
+    return module.capacitance_matrix
+
+
+def _memory(key: str) -> int:
+    return next(int(line.split()[1]) * 1024 for line in Path("/proc/self/status").read_text().splitlines() if line.startswith(key))
+
+
+def _solver_run(solve, runs: int):
+    seconds = []
+    for _ in range(runs):
+        Path("/proc/self/clear_refs").write_text("5")                 # the peak starts over
+        before, started = _memory("VmRSS"), time.perf_counter()
+        matrix = solve()
+        seconds.append(time.perf_counter() - started)
+        peak = _memory("VmHWM") - before
+    return matrix, {"seconds": float(np.median(seconds)), "runs": seconds, "iterations": matrix.iterations,
+                    "residual": matrix.residual, "peak_memory_mib": peak / 2**20}
+
+
+def solver(threads: int) -> dict:
+    with thread_budget_scope(threads):
+        problem = _board_problem()
+        copper = solve_port_impedance_problem(problem, {"maximum_filaments": 1, "relative_tolerance": 1e-6}, keep_solutions=True)
+        base = port_capacitance_contract._conductor_mesh(problem)
+        conductors = port_capacitance_contract._name_conductors(problem, base)
+        mesh, names, potentials, of, _ = port_capacitance_contract._pad_distributions(problem, copper, base, conductors)
+        options = dict(potentials=potentials, names=names, extrapolate=True)
+        former = _former_capacitance_matrix()
+        matrices, out = {}, {"former_commit": FORMER, "distributions": len(names), "nodes": int(mesh.node_count)}
+        for name, solve, runs in (
+            ("now", lambda: capacitance_matrix(mesh, problem.dielectric, tolerance=1e-5, **options), 5),
+            ("former", lambda: former(mesh, problem.dielectric, tolerance=1e-5, **options), 1),
+            ("converged", lambda: capacitance_matrix(mesh, problem.dielectric, tolerance=1e-11, **options), 1),
+        ):
+            matrices[name], out[name] = _solver_run(solve, runs)
+            print(name, out[name], flush=True)
+    gather = (np.asarray(of)[:, None] == np.arange(len(conductors))).astype(float)
+    truth = matrices["converged"]
+    for name in ("now", "former"):
+        error = out[name]["against_converged"] = {}
+        for kind in ("c_f", "loss_f"):
+            want, got = getattr(truth, kind), getattr(matrices[name], kind)
+            size = np.sqrt(np.diag(want))
+            error[kind] = {"largest_over_sqrt_of_diagonal": float((np.abs(got - want) / np.outer(size, size)).max())}
+        want, got = gather.T @ truth.c_f @ gather, gather.T @ matrices[name].c_f @ gather
+        size = np.sqrt(np.diag(want))
+        error["conductors"] = [
+            {"branch": f"{conductors[i].name}|{conductors[j].name}", "coupling": float(-want[i, j] / (size[i] * size[j])),
+             "relative_error": float(got[i, j] / want[i, j] - 1.0)}
+            for i in range(len(want)) for j in range(i + 1, len(want))]
+    return out
 
 
 def lumped(threads: int) -> dict:
@@ -399,7 +469,7 @@ def accuracy(threads: int) -> dict:
         return {"cell_mm": PITCH * 1e3, "microstrip": microstrip(), "thick": thick()}
 
 
-PARTS = {"accuracy": accuracy, "board": board, "reference": reference, "lumped": lumped, "divided": divided, "impedance": impedance}
+PARTS = {"accuracy": accuracy, "board": board, "reference": reference, "lumped": lumped, "divided": divided, "impedance": impedance, "solver": solver}
 
 
 def _merge(paths: list[str]) -> dict:
@@ -418,13 +488,20 @@ def _merge(paths: list[str]) -> dict:
         run["largest_branch_change_against_reference"] = max(abs(run["branches_pf"][k] / fine[k] - 1.0) for k in fine)
     share = report["board"]["extrapolated"]["seconds"] / report["impedance"]["seconds"]
     divided_share = report["impedance"]["divided"]["extrapolated"]["seconds"] / report["impedance"]["seconds"]
+    met = worst <= ACCURACY and max(share, divided_share) <= COST
     report["decision"] = {
-        "status": "experiment, not adopted",
+        "status": "experiment, criteria met, adoption not decided" if met else "experiment, not adopted",
         "criteria": {"largest_error": ACCURACY, "share_of_one_impedance_frequency": COST},
         "largest_error": worst, "share_of_one_impedance_frequency": share,
         "meets_criteria": bool(worst <= ACCURACY and share <= COST),
         "divided_between_pads": {"share_of_one_impedance_frequency": divided_share,
                                  "meets_criteria": bool(worst <= ACCURACY and divided_share <= COST)},
+    }
+    now, before = report["solver"]["now"], report["solver"]["former"]
+    report["decision"]["solver"] = {
+        "status": "adopted on the branch in place of the former",
+        "former_over_now_seconds": before["seconds"] / now["seconds"],
+        "largest_branch_error": max(abs(row["relative_error"]) for row in now["against_converged"]["conductors"]),
     }
     report["environment"] = environments
     return report

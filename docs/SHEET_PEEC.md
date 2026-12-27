@@ -1324,7 +1324,8 @@ converged).
 
 ## Capacitance between conductors (experiment, measured, `SHEET_CAPACITANCE_RESULTS.json`)
 
-**Status:** on `exp/sheet-capacitance`, not adopted. The impedance solve is
+**Status:** on `exp/sheet-capacitance`; it meets its criteria since the solve
+was replaced ("The solve" below), and adoption is not decided. The impedance solve is
 unchanged and still carries no charge; this is a second, electrostatic solve
 over the same copper.
 
@@ -1339,15 +1340,15 @@ Maxwell capacitance matrix.
   against the layered boundary-value problem solved directly.
 - **Panels.** The mean of `1/r` over two square cells in closed form within
   20 cells, `1/r` with the cells' second moments beyond.
-- **Solve.** Conjugate gradients on all conductors at once. The
+- **Solve.** Block conjugate gradients over all distributions. The
   preconditioner is a factorised sparse approximate inverse over 3 x 3 cells
   of every sheet. A symmetrised local inverse was tried first and is
   indefinite on four-layer copper, where CG broke down.
 - **Loss.** `loss_tangent` enters to first order, `q^T (dP) q`.
 - **Edges.** A uniform grid misses the charge crowding at the copper's edges
   to first order in the cell. `extrapolate=True` solves on the mesh's cells
-  and on cells half as large and takes the limit; the contract does so by
-  default.
+  and on cells half as large, started from the coarser charges, and takes
+  the limit; the contract does so by default.
 
 `port-impedance-problem/v1` takes an optional `dielectric`
 (`relative_permittivity`, `loss_tangent`, and `bottom_z_mm` / `top_z_mm`,
@@ -1355,8 +1356,9 @@ by default the outer foils' inner faces). `solve_port_capacitance_problem`
 names each piece of copper after the nets of its pads;
 `PortCapacitanceResult.parts()` are the branches `BoardNetwork` takes beside
 the copper's matrix. Copper without a port floats without net charge. The
-matrix is `Q^T V + V^T Q - Q^T P Q`, second order in the charges' error, so
-the contract solves them to 1e-5.
+matrix is `Q^T V + V^T Q - Q^T P Q`, second order in the charges' error.
+`capacitance_tolerance` (1e-5) is the matrix's: the part of
+`sqrt(C_ii C_jj)` an entry may have left to move when the solve ends.
 
 Accuracy at 0.2 mm cells, capacitance per length:
 
@@ -1372,13 +1374,11 @@ Accuracy at 0.2 mm cells, capacitance per length:
 
 Cost on the four-layer boost stage of `port_impedance_scale_benchmark.py`
 (28,195 cells at 0.25 mm, 5 pieces of copper, AMD Ryzen 7 9700X 8-Core Processor, 8 threads):
-0.7 s and 26 iterations on the mesh's cells, 4.6 s and 63
-extrapolated. One frequency (30 MHz) of the same board's 30-port
-impedance (one filament, edge strands, tolerance 1e-6) takes 22 s, so the
-capacitance adds 20.6 % of one frequency. That is over the 10 % set beforehand (not met).
-It was 3.7 % and met until the near couplings were tapered: the impedance took 125 s
-then, the capacitance as long as now. Branches in pF, beside cells of a half
-and a quarter extrapolated (31 s):
+0.18 s and 9 iterations on the mesh's cells, 0.74 s and 15
+extrapolated (medians of five runs). One frequency (30 MHz) of the same board's 30-port
+impedance (one filament, edge strands, tolerance 1e-6) takes 21.7 s, so the
+capacitance adds 3.4 % of one frequency. The 10 % set beforehand are met. Branches in pF, beside cells of a half
+and a quarter extrapolated:
 
 | Branch | Mesh cells | Extrapolated | Finer cells |
 |---|---:|---:|---:|
@@ -1450,9 +1450,9 @@ other end. Sense: what a volt on SW leaves on the sense trace over 1 kohm.
 - **Impedance weights** are what `impedance=` uses.
 
 On the four-layer boost stage the division takes 35 distributions and
-561 branches: 3.8 s on the mesh's cells, 28 s extrapolated, 1.27 times one
-frequency of the impedance (not met either). It is paid once, whatever the number
-of frequencies.
+561 branches: 0.36 s on the mesh's cells, 2.15 s extrapolated, 9.9 % of one
+frequency of the impedance. The 10 % are met with nothing to spare. It is paid once,
+whatever the number of frequencies.
 
 What stays: the board has to be short against the wavelength. An intermediate
 pad on a long conductor, made a port, shortens the sections.
@@ -1461,6 +1461,48 @@ Not modelled: charge on via barrels, solder mask, layers of different
 permittivity (`dielectric_from_kicad_stackup` takes them in series and
 reports the spread), graded grids (refused), CUDA. A cell partly covered by
 copper (`copper_faces_by_layer`) counts as covered.
+
+### The solve
+
+The division took 28 s extrapolated, 1.27 times one frequency of the
+impedance, until the solve was replaced. The former one solved every
+distribution by conjugate gradients of its own, eight side by side. The
+criteria stayed as they were (5 % of error, 10 % of one frequency). The same
+35 distributions, extrapolated, both solves with the tolerance at 1e-5 (the
+former's is the residual's), against the present solve at 1e-11 (`solver` in
+the results):
+
+| | Former | Present |
+|---|---:|---:|
+| Time (s) | 27.9 | 2.13 |
+| Iterations, both grids | 63 | 11 |
+| Largest residual | 9.9e-6 | 1.1e-3 |
+| Largest error of an entry over `sqrt(C_ii C_jj)` | 5.1e-10 | 1.4e-6 |
+| The same of the loss | 3.9e-6 | 3.7e-4 |
+| Largest relative error of a branch between conductors | 5.4e-9 | 1.0e-3 |
+| Peak memory (MiB) | 685 | 1435 |
+
+**Decision:** replaced on the branch, 13 times faster for twice the memory.
+The largest relative error is on the weakest branch, 2.7e-5 of the
+conductors' own capacitances. The loss is first order in the charges and
+loses the most.
+
+- **One block.** Every column steps in the space all of them have searched.
+  Directions that depend on the others (two pads at one potential) are
+  dropped instead of breaking the block down.
+- **Coarse start.** The finer grid starts from a quarter of each coarser
+  charge.
+- **When to stop.** Each step gives what it adds to the matrix; the last two
+  are continued as a geometric series. The residual says little here: it is
+  1.1e-3 when the matrix is within 1.4e-6.
+- **Convolution.** The C++ core's operator of the inductance, with the
+  potential's kernels for both of its axes; SciPy's transforms where the core
+  is not built.
+- **Measured, not adopted.** Solving the finer grid for the conductors only
+  and carrying its edge charges over to the pads by their weights leaves the
+  matrix between pads further off than the mesh's cells alone. The coarser
+  solve's directions as a second level of the preconditioner save no
+  iteration: what is missing on the finer grid sits at the edges.
 
 ### A real board: LM5145EVM-HD-20A (`SHEET_CAPACITANCE_EVM_RESULTS.json`)
 
