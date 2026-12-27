@@ -71,6 +71,9 @@ IMAGE_TOLERANCE = 1e-9
 # Right-hand sides solved side by side: what bounds the memory of a matrix over many pads.
 _LOCKSTEP_COLUMNS = 8
 
+# Charge cells one thread takes at a time, whatever the budget: sums over them do not depend on it.
+_STRETCH = 8192
+
 # Rows of the spectra multiplied at a time, and by one thread.
 _MIX_ROWS = 16
 
@@ -440,13 +443,16 @@ class SheetPotentialOperator:
         cells = np.asarray(cells, dtype=np.int64).reshape(-1, 3)
         count = len(cells)
         radius = int(radius_cells)
-        place = np.full((sheets, rows + 2 * radius, cols + 2 * radius), -1, dtype=np.int64)
+        wide = cols + 2 * radius
+        place = np.full((sheets, rows + 2 * radius, wide), -1, dtype=np.int32)
         place[cells[:, 0], cells[:, 1] + radius, cells[:, 2] + radius] = np.arange(count)
+        place = place.reshape(-1)
         span = range(-radius, radius + 1)
         slots = np.array([(s, dr, dc) for s in range(sheets) for dr in span for dc in span], dtype=np.int64)
-        neighbour = place[slots[:, 0][None, :], cells[:, 1:2] + radius + slots[:, 1][None, :], cells[:, 2:3] + radius + slots[:, 2][None, :]]
+        offset = (slots[:, 0] * (rows + 2 * radius) + slots[:, 1] + radius) * wide + slots[:, 2] + radius
+        base = cells[:, 1] * wide + cells[:, 2]
         own = np.flatnonzero((slots[:, 1] == 0) & (slots[:, 2] == 0))[cells[:, 0]]       # the cell's slot, by its sheet
-        neighbour[np.arange(len(slots))[None, :] > own[:, None]] = -1
+        slot = np.arange(len(slots))
         row_gap = np.minimum(np.abs(slots[:, 1][:, None] - slots[:, 1][None, :]), rows - 1)
         col_gap = np.minimum(np.abs(slots[:, 2][:, None] - slots[:, 2][None, :]), cols - 1)
         whole = np.empty((len(slots), len(slots)))
@@ -454,21 +460,41 @@ class SheetPotentialOperator:
             for j in range(len(slots)):
                 a, b = sorted((int(slots[i, 0]), int(slots[j, 0])))
                 whole[i, j] = self.tables[(a, b)][row_gap[i, j], col_gap[i, j]]
-        patterns, kind = np.unique(np.packbits(neighbour >= 0, axis=1), axis=0, return_inverse=True)
-        kind = kind.reshape(-1)
-        order = np.argsort(kind, kind="stable")
-        bounds = np.searchsorted(kind[order], np.arange(len(patterns) + 1))
-        parts_i, parts_j, parts_v = [], [], []
-        for k in range(len(patterns)):
-            members = order[bounds[k] : bounds[k + 1]]
-            present = np.flatnonzero(neighbour[members[0]] >= 0)            # the cell itself is the last of them
-            last = np.zeros(len(present))
+        words = -(-len(slots) // 64)
+
+        def look(part: slice) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+            """Which slots of these cells hold one before it (packed to words), how many, and their cells in slot order."""
+            neighbour = place[base[part, None] + offset]
+            present = (neighbour >= 0) & (slot <= own[part, None])
+            packed = np.zeros((len(present), 8 * words), dtype=np.uint8)
+            packed[:, : -(-len(slots) // 8)] = np.packbits(present, axis=1)
+            return packed.view(np.uint64), present.sum(axis=1), neighbour[present]
+
+        with ThreadPoolExecutor(thread_budget()) as pool:
+            seen = list(pool.map(look, _stretches(count)))
+        packed, held, neighbours = (np.concatenate(parts) for parts in zip(*seen))
+        kind = np.zeros(count, dtype=np.int64)                              # the patterns, numbered
+        for word in packed.T:
+            distinct, number = np.unique(word, return_inverse=True)
+            kind = np.unique(kind * len(distinct) + number.reshape(-1), return_inverse=True)[1].reshape(-1)
+        first = np.unique(kind, return_index=True)[1]
+        starts = np.zeros(len(first) + 1, dtype=np.int64)
+        starts[1:] = np.cumsum(held[first])
+        values = np.empty(starts[-1])
+        for k, member in enumerate(first):
+            present = np.flatnonzero(np.unpackbits(packed[member].view(np.uint8))[: len(slots)])
+            last = np.zeros(len(present))                                   # the cell itself is the last of them
             last[-1] = 1.0
             column = np.linalg.solve(whole[np.ix_(present, present)], last)
-            parts_i.append(np.repeat(members, len(present)))
-            parts_j.append(neighbour[np.ix_(members, present)].reshape(-1))
-            parts_v.append(np.tile(column / math.sqrt(column[-1]), len(members)))
-        return sp.csr_matrix((np.concatenate(parts_v), (np.concatenate(parts_i), np.concatenate(parts_j))), shape=(count, count))
+            values[starts[k] : starts[k + 1]] = column / math.sqrt(column[-1])
+        indptr = np.zeros(count + 1, dtype=np.int64)
+        indptr[1:] = np.cumsum(held)
+        entry = np.arange(indptr[-1]) + np.repeat(starts[kind] - indptr[:-1], held)
+        return sp.csr_matrix((values[entry], neighbours, indptr), shape=(count, count))
+
+
+def _stretches(count: int) -> list[slice]:
+    return [slice(start, min(start + _STRETCH, count)) for start in range(0, count, _STRETCH)]
 
 
 @dataclass(frozen=True)
