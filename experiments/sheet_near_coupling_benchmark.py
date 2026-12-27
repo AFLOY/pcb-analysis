@@ -14,6 +14,8 @@ one for MUMPS and the budget for oneMKL PARDISO; both are in ``environment``.  `
 (``PCB_MKL_RT_PATH``); its merged record goes into the other's by ``--onemkl``.  Two at a time, solves of one and the same matrix differ by up to 1.27x in time.  ``--remeasure`` therefore repeats every
 case whose wall ratio came out above ``CLOSE``, passed or not, alone and ``REPEATS`` runs a side, and the merged record
 judges those cases by it.  ``spectrum`` finds the smallest eigenvalue of the near inductance of the smaller meshes.
+``--backend cuda`` solves the ``near`` cases on the device, one at a time (that path has no ``block``: ``--skip block``); its part
+files go into the record by ``--cuda``.
 ``--problem name=file.json.gz`` adds a ``port-impedance-problem/v1`` of a board that is not in this repository.
 """
 from __future__ import annotations
@@ -86,14 +88,14 @@ RESTART = 120
 CLOSE, REPEATS = 0.9, 5
 
 
-def _answer(fixture, cycles):
+def _answer(fixture, cycles, backend="cpu"):
     """The case's answer (node voltages or port impedances) and the relative tolerance it was asked to."""
     from electrical.sheet_peec import solve_port_impedance_problem
     from electrical.sheet_peec.current_field_contract import solve_current_field_problem
     from electrical.sheet_peec.sheet_peec import solve_sheet_case
 
     kind, *rest = fixture
-    asked = {"maximum_iterations": cycles, "restart": RESTART}
+    asked = {"maximum_iterations": cycles, "restart": RESTART, "execution_backend": backend}
 
     def field(value, settings):
         voltage = solve_current_field_problem(value, {**settings, **asked, "relative_tolerance": 1e-9}).voltage_phasor
@@ -106,9 +108,12 @@ def _answer(fixture, cycles):
         return result.impedances[0].z_ohm.ravel(), 1e-6
 
     def case(mesh, operator, terminals, frequency, preconditioner):
-        solution = solve_sheet_case(mesh, operator, terminals, frequency_hz=frequency, preconditioner=preconditioner,
-                                    tolerance=1e-9, restart=RESTART, max_iterations=cycles)
-        return solution.node_voltage, 1e-9
+        options = dict(frequency_hz=frequency, preconditioner=preconditioner, tolerance=1e-9, restart=RESTART, max_iterations=cycles)
+        if backend == "cuda":
+            from electrical.sheet_peec.sheet_cuda import solve_sheet_case_cuda
+
+            return solve_sheet_case_cuda(mesh, operator, terminals, **options)[0].node_voltage, 1e-9
+        return solve_sheet_case(mesh, operator, terminals, **options).node_voltage, 1e-9
 
     if kind == "plane":
         from sheet_preconditioner_benchmark import build
@@ -197,6 +202,56 @@ def _run(fixture, tapered, cycles, spectrum, out):
     Path(out).write_text(json.dumps(record))
 
 
+def _run_cuda(fixture, tapered, cycles, out):
+    """The same on the device: a first solve of one cycle compiles the kernels, then the timed one starts with empty caches."""
+    import threading
+
+    import cupy as cp
+
+    from electrical.sheet_peec import sheet_cuda, sheet_peec
+
+    if not tapered:
+        whole = lambda rows, columns: np.ones(np.broadcast(rows, columns).shape)  # noqa: E731
+        sheet_peec._near_taper = sheet_cuda._near_taper = whole
+    _answer(fixture, 1, "cuda")
+    sheet_cuda.clear_cuda_sheet_caches()
+    cp.get_default_memory_pool().free_all_blocks()
+    solves, solve_cases = [], sheet_cuda.solve_sheet_cases_cuda
+
+    def timed(*arguments, **options):
+        began = time.perf_counter()
+        solved = solve_cases(*arguments, **options)
+        solves.append((solved, time.perf_counter() - began))
+        return solved
+
+    sheet_cuda.solve_sheet_cases_cuda = timed
+    device, done = cp.cuda.Device(0), threading.Event()
+    before = device.mem_info[0]
+    lowest_free = [before]
+
+    def watch():
+        while not done.wait(0.01):
+            lowest_free[0] = min(lowest_free[0], device.mem_info[0])
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    try:
+        answer, tolerance = _answer(fixture, cycles, "cuda")
+    finally:
+        done.set()
+        watcher.join()
+    pairs = [pair for solved, _seconds in solves for pair in solved]
+    np.save(str(out) + ".npy", answer)
+    Path(out).write_text(json.dumps({
+        "tapered": tapered, "tolerance": tolerance, "iterations": [int(s.iterations) for s, _ in pairs],
+        "residual": max(float(s.residual) for s, _ in pairs), "converged": all(bool(s.converged) for s, _ in pairs),
+        "solve_s": sum(seconds for _solved, seconds in solves), "prepare_s": pairs[0][1].prepare_ms / 1000.0,
+        "peak_device_mb": round((before - lowest_free[0]) / 2**20, 1),
+        "peak_cupy_pool_mb": round(max(m.memory_pool_peak_bytes for _, m in pairs) / 2**20, 1),
+        "preconditioner_factorization_backend": pairs[0][1].preconditioner_factorization_backend,
+    }))
+
+
 def _lowest(near):
     """The smallest eigenvalue of the near inductance scaled to a unit diagonal (a branch's own term is 1)."""
     import scipy.sparse as sp
@@ -214,9 +269,10 @@ def _lowest(near):
     return lowest
 
 
-def _child(name, fixture, tapered, cycles, limit, folder, tag, spectrum=False):
+def _child(name, fixture, tapered, cycles, limit, folder, tag, spectrum=False, backend="cpu"):
     out = Path(folder) / f"{abs(hash((name, tapered, tag, spectrum)))}.json"
-    command = [sys.executable, __file__, "--child", json.dumps([fixture, tapered, cycles, spectrum]), "--out", str(out)]
+    command = [sys.executable, __file__, "--child", json.dumps([fixture, tapered, cycles, spectrum]), "--backend", backend,
+               "--out", str(out)]
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=limit)
     except subprocess.TimeoutExpired:
@@ -231,8 +287,14 @@ def _median(runs):
     if not ends:
         return runs[0][0]
     walls = [r["solve_s"] for r in ends]
+    memory = _memory(ends[0])
     return dict(ends[0], solve_s=round(statistics.median(walls), 3), solve_s_runs=[round(w, 3) for w in walls],
-                peak_rss_mb=statistics.median(r["peak_rss_mb"] for r in ends))
+                **{memory: statistics.median(r[memory] for r in ends)})
+
+
+def _memory(record):
+    """What the memory criterion is judged on: the process's peak on the host, the device's for a solve on it."""
+    return "peak_device_mb" if "peak_device_mb" in record else "peak_rss_mb"
 
 
 def _difference(runs, reference):
@@ -240,11 +302,11 @@ def _difference(runs, reference):
     return None if a is None or b is None else float(np.abs(a - b).max() / np.abs(b).max())
 
 
-def compare(name, repeats, fixture, cycles, limit, folder):
+def compare(name, repeats, fixture, cycles, limit, folder, backend="cpu"):
     runs = {False: [], True: []}
     for turn in range(repeats):
         for tapered in (False, True) if turn % 2 == 0 else (True, False):
-            runs[tapered].append(_child(name, fixture, tapered, cycles, limit, folder, turn))
+            runs[tapered].append(_child(name, fixture, tapered, cycles, limit, folder, turn, backend=backend))
     before, after = _median(runs[False]), _median(runs[True])
     allowed = WALL_RATIO_LOW if name.startswith("plane") and "800 kHz" in name else WALL_RATIO
     row = {"case": name, "before": before, "after": after, "restart_cycles_allowed": cycles, "wall_ratio_allowed": allowed}
@@ -252,7 +314,7 @@ def compare(name, repeats, fixture, cycles, limit, folder):
     if both:
         row["difference"] = _difference(runs[True], runs[False])
         row["wall_ratio"] = after["solve_s"] / before["solve_s"]
-        row["memory_ratio"] = after["peak_rss_mb"] / before["peak_rss_mb"]
+        row["memory_ratio"] = after[_memory(after)] / max(before[_memory(before)], 1.0)
     row["passes"] = bool(after["converged"] and (not both or (
         row["difference"] <= SOLUTION_TOLERANCE and row["wall_ratio"] <= allowed and row["memory_ratio"] <= MEMORY_RATIO)))
     print(f"{name:42s} {before.get('iterations')} {before.get('solve_s')} s -> {after.get('iterations')} {after.get('solve_s')} s "
@@ -285,7 +347,7 @@ def _superseded(record):
     }
 
 
-def _environment():
+def _environment(backend="cpu"):
     import scipy
 
     from dc_native_benchmark import _cpu_model
@@ -299,6 +361,11 @@ def _environment():
 
         library = mkl_version_string().split(" (")[0]
     commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if backend == "cuda":
+        from electrical.sheet_peec.sheet_cuda import resolve_cuda_near_factorization
+        from sheet_cuda_hot_loop_benchmark import environment
+
+        return {**environment("cuda"), "cpu": _cpu_model(), "commit": commit, "near_factorization": resolve_cuda_near_factorization("auto")}
     return {"cpu": _cpu_model(), "cpu_count": os.cpu_count(), "device": "CPU", "platform": platform.platform(),
             "python": platform.python_version(), "numpy": np.__version__, "scipy": scipy.__version__, "commit": commit,
             "near_factorization": factorization, "near_factorization_library": library,
@@ -321,12 +388,19 @@ def main():
     parser.add_argument("--skip", action="append", default=[], help="not the cases whose name contains this")
     parser.add_argument("--accept", action="append", default=[], help="with --merge: a case outside the criteria the owner of the repository accepted")
     parser.add_argument("--superseded", help="with --merge: the record of the fitted rules this one replaced")
+    parser.add_argument("--backend", choices=("cpu", "cuda"), default="cpu", help="cuda: solve on the device, one case at a time")
+    parser.add_argument("--cuda", nargs="+", help="with --merge: the part files of --backend cuda")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     if args.child:
-        _run(*json.loads(args.child), args.out)
+        fixture, tapered, cycles, lowest = json.loads(args.child)
+        if args.backend == "cuda":
+            _run_cuda(fixture, tapered, cycles, args.out)
+        else:
+            _run(fixture, tapered, cycles, lowest, args.out)
         return
+    jobs_at_once = 1 if args.backend == "cuda" else args.jobs
     if args.merge:
         parts = [json.loads(Path(p).read_text()) for p in sorted(args.merge)]
         rows = [row for part in parts for row in part["cases"]]
@@ -347,26 +421,36 @@ def main():
         if args.onemkl:
             other = json.loads(Path(args.onemkl).read_text())
             report["onemkl_pardiso"] = {k: other[k] for k in ("measured_utc", "environment", "cases", "decision")}
+        if args.cuda:
+            runs = [json.loads(Path(p).read_text()) for p in sorted(args.cuda)]
+            solved = [row for part in runs for row in part["cases"]]
+            failed = [r["case"] for r in solved if not r["passes"]]
+            report["cuda"] = {
+                "measured_utc": max(p["measured_utc"] for p in runs), "environment": runs[0]["environment"], "cases": solved,
+                "decision": {"adopted": bool(solved) and all(c in args.accept for c in failed), "failed_cases": failed,
+                             "criteria": "the same, the memory being the device's in use at its peak"},
+            }
+            report["decision"]["not_measured"] = "block on CUDA (the device path has no block preconditioner)"
     else:
         chosen = {n: c for n, c in CASES.items() if (not args.case or any(k in n for k in args.case))
                   and not any(k in n for k in args.skip)}
         rows, lowest = [], []
-        with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
+        with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs_at_once) as pool:
             if args.remeasure:
                 close = [r["case"] for p in args.remeasure for r in json.loads(Path(p).read_text())["cases"]
                          if r.get("wall_ratio", 0.0) > CLOSE]
-                rows = [compare(n, REPEATS, CASES[n][1], CYCLES, args.time_limit, folder) for n in close]
+                rows = [compare(n, REPEATS, CASES[n][1], CYCLES, args.time_limit, folder, args.backend) for n in close]
             elif args.part == "spectrum":
                 small = [r for r in chosen if r in SPECTRUM]
                 lowest = list(pool.map(lambda n: spectrum(n, args.time_limit, folder), small))
             elif args.part == "problem":
                 jobs = [(f"{p.split('=', 1)[0]}, {f / 1e6:g} MHz", ("file", p.split("=", 1)[1], f)) for p in args.problem for f in args.frequency]
-                rows = list(pool.map(lambda j: compare(j[0], 1, j[1], CYCLES, args.time_limit, folder), jobs))
+                rows = list(pool.map(lambda j: compare(j[0], 1, j[1], CYCLES, args.time_limit, folder, args.backend), jobs))
             else:
                 cycles = 200 if args.part == "large" else CYCLES
-                rows = list(pool.map(lambda n: compare(n, 1, chosen[n][1], cycles, args.time_limit, folder),
+                rows = list(pool.map(lambda n: compare(n, 1, chosen[n][1], cycles, args.time_limit, folder, args.backend),
                                      [n for n, c in chosen.items() if c[0] == args.part]))
-        report = {"measured_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "environment": _environment(),
+        report = {"measured_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "environment": _environment(args.backend),
                   "settings": {"restart": RESTART, "solution_tolerance": SOLUTION_TOLERANCE},
                   "cases": rows, "spectrum": lowest}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
