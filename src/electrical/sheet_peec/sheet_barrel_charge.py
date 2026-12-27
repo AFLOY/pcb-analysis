@@ -5,8 +5,8 @@ kept clear of, and its wall carries charge there.  A signal via through two
 planes holds as much on the wall as on its pads.
 
 - **Segments.**  The wall between two foils is cut into cylinders no longer
-  than their diameter, and at the faces of every foil it passes.  Each carries
-  its charge evenly.  Where a foil has copper around the barrel its wall
+  than their diameter, and at the faces of every foil and dielectric layer it
+  passes.  Each carries its charge evenly.  Where a foil has copper around the barrel its wall
   carries none.
 - **Couplings.**  The potential of such a cylinder is a closed form along it
   and a mean around it, for every image of the dielectric.
@@ -121,9 +121,7 @@ class BarrelSegments:
         foils = {foil.name: foil for foil in foil_faces(mesh.stackup)}
         order = np.argsort(np.asarray(sheet_z_m, dtype=np.float64), kind="stable")
         heights = np.asarray(sheet_z_m, dtype=np.float64)[order]
-        stops = list(heights)
-        if dielectric.is_slab:
-            stops += [float(dielectric.bottom_z_m), float(dielectric.top_z_m)]  # type: ignore[arg-type]
+        stops = [*heights, *dielectric.faces_z_m]
         axes = np.array([barrel.axis(mesh.pitch_m) for barrel in barrels]).reshape(-1, 2)
         rows: list[tuple] = []
         taken: dict[tuple, list[int]] = {}
@@ -244,9 +242,9 @@ class BarrelCharge:
         if key not in self._images:
             dielectric = self.operator.dielectric
             images = dielectric.image_lines(
-                z, source, permittivity=dielectric.relative_permittivity * (1.0 - 1j * _COMPLEX_STEP), tolerance=_IMAGE_TOLERANCE)
+                z, source, permittivity=dielectric.lossy_permittivity(_COMPLEX_STEP), tolerance=_IMAGE_TOLERANCE)
             weight = np.array([w for w, _, _ in images]) / (4.0 * math.pi * VACUUM_PERMITTIVITY)
-            self._images[key] = (np.stack([weight.real, weight.imag / _COMPLEX_STEP * dielectric.loss_tangent]), [at[1:] for at in images])
+            self._images[key] = (np.stack([weight.real, weight.imag / _COMPLEX_STEP]), [at[1:] for at in images])
         return self._images[key]
 
     def _tables(self) -> list[dict]:

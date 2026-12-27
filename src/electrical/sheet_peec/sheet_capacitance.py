@@ -17,7 +17,8 @@ keep it as cheap as the inductance.
   charge sheets.
 * A dielectric slab in air is a series of images, each a free-space ``1/r`` at
   another height (:meth:`BoardDielectric.images`), so one closed form serves
-  every pair.
+  every pair.  Layers that differ in permittivity take such a series too
+  (:mod:`.layered_dielectric`).
 * In a homogeneous medium ``P`` is the partial inductance of the same cells
   over ``mu0 eps pitch^2``: the two operators are held against each other in
   the tests.
@@ -31,8 +32,7 @@ join their foils.
 What this gives is the static (Maxwell) capacitance matrix of the conductors,
 which are taken as equipotentials: no current flows here.  It holds while the
 board is short against the wavelength, and it carries no inductance.  Not
-modelled: solder mask, and a dielectric whose layers differ in permittivity.
-A foil's side walls carry no charge of their
+modelled: solder mask over uneven copper.  A foil's side walls carry no charge of their
 own either; what a cell misses at an edge is mostly the crowding of the
 charge toward it, which the grid resolves to first order in the cell
 (``refinement`` and ``extrapolate`` of :func:`capacitance_matrix`).
@@ -53,6 +53,7 @@ import scipy.sparse.csgraph as csgraph
 from electrical import backend as _backend
 from electrical.threads import thread_budget
 
+from .layered_dielectric import layered_images
 from .sheet_inductance import VACUUM_PERMEABILITY
 from .sheet_operator import SheetStackup
 from .sheet_peec import SheetMesh, _conductor_of_layer
@@ -99,19 +100,32 @@ _COMPLEX_STEP = 1e-12
 
 
 @dataclass(frozen=True)
+class DielectricLayer:
+    """One flat layer of a laminate."""
+
+    relative_permittivity: float
+    loss_tangent: float
+    thickness_m: float
+
+
+@dataclass(frozen=True)
 class BoardDielectric:
-    """The dielectric around the copper: one slab with air above and below, or a medium without end.
+    """The dielectric around the copper: a slab with air above and below, or a medium without end.
 
     ``bottom_z_m`` and ``top_z_m`` bound the slab in the stackup's ``z``; with
-    both left out the dielectric fills all space.
+    both left out the dielectric fills all space.  A slab of several
+    ``layers``, from the bottom up, comes from :meth:`of_layers`; its
+    ``relative_permittivity`` and ``loss_tangent`` are the layers' in series.
     """
 
     relative_permittivity: float = 1.0
     loss_tangent: float = 0.0
     bottom_z_m: float | None = None
     top_z_m: float | None = None
+    layers: tuple[DielectricLayer, ...] = ()
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "layers", tuple(self.layers))
         permittivity, loss = float(self.relative_permittivity), float(self.loss_tangent)
         if not math.isfinite(permittivity) or permittivity < 1.0:
             raise ValueError("relative_permittivity must be finite and at least 1")
@@ -127,10 +141,51 @@ class BoardDielectric:
                 raise ValueError("a dielectric slab needs bottom_z_m < top_z_m")
             object.__setattr__(self, "bottom_z_m", bottom)
             object.__setattr__(self, "top_z_m", top)
+        if self.layers and not (self.is_slab and math.isclose(
+                math.fsum(layer.thickness_m for layer in self.layers), self.top_z_m - self.bottom_z_m, rel_tol=1e-9)):  # type: ignore[operator]
+            raise ValueError("the layers do not fill the slab; build it with BoardDielectric.of_layers")
 
     @property
     def is_slab(self) -> bool:
         return self.bottom_z_m is not None
+
+    @classmethod
+    def of_layers(cls, layers: Sequence[DielectricLayer], bottom_z_m: float) -> "BoardDielectric":
+        """The slab of these layers, from the bottom up.  Neighbours of one material are one layer, and one layer a plain slab."""
+        joined: list[DielectricLayer] = []
+        for layer in layers:
+            one = cls(layer.relative_permittivity, layer.loss_tangent)      # what a dielectric may be, a layer may
+            thickness = float(layer.thickness_m)
+            if not (math.isfinite(thickness) and thickness > 0.0):
+                raise ValueError("a dielectric layer needs a positive thickness_m")
+            if joined and (joined[-1].relative_permittivity, joined[-1].loss_tangent) == (one.relative_permittivity, one.loss_tangent):
+                thickness += joined.pop().thickness_m
+            joined.append(DielectricLayer(one.relative_permittivity, one.loss_tangent, thickness))
+        if not joined:
+            raise ValueError("a laminate needs at least one layer")
+        series = [layer.thickness_m / layer.relative_permittivity for layer in joined]
+        total = math.fsum(layer.thickness_m for layer in joined)
+        if len(joined) == 1:
+            return cls(joined[0].relative_permittivity, joined[0].loss_tangent, bottom_z_m, bottom_z_m + total)
+        loss = math.fsum(part * layer.loss_tangent for part, layer in zip(series, joined)) / math.fsum(series)
+        return cls(total / math.fsum(series), loss, bottom_z_m, bottom_z_m + total, tuple(joined))
+
+    @property
+    def faces_z_m(self) -> tuple[float, ...]:
+        """Where the permittivity changes, from the bottom up: none in a medium without end."""
+        if not self.is_slab:
+            return ()
+        faces = [float(self.bottom_z_m)]  # type: ignore[arg-type]
+        for layer in self.layers[:-1]:
+            faces.append(faces[-1] + layer.thickness_m)
+        return (*faces, float(self.top_z_m))  # type: ignore[arg-type]
+
+    def lossy_permittivity(self, share: float) -> complex | tuple[complex, ...]:
+        """``eps (1 - j share tan)``, of every layer where there are several: what ``image_lines`` and ``images`` take."""
+        def of(layer: "BoardDielectric | DielectricLayer") -> complex:
+            return layer.relative_permittivity * (1.0 - 1j * share * layer.loss_tangent)
+
+        return tuple(of(layer) for layer in self.layers) if self.layers else of(self)
 
     @classmethod
     def between_outer_copper(
@@ -144,14 +199,18 @@ class BoardDielectric:
         return cls(relative_permittivity, loss_tangent, ordered[0].top_z_m, ordered[-1].bottom_z_m)
 
     def image_lines(
-        self, z_m: float, source_z_m: float, *, permittivity: complex | None = None, tolerance: float = IMAGE_TOLERANCE
+        self, z_m: float, source_z_m: float, *, permittivity: complex | Sequence[complex] | None = None,
+        tolerance: float = IMAGE_TOLERANCE,
     ) -> list[tuple[complex, float, float]]:
         """``(weight, sign, shift)``: seen from ``z``, a charge at ``s`` has images at the heights ``sign s + shift``.
 
         The images of :meth:`images` as they move with the source, good for
-        every ``s`` on the same side of the slab's faces as ``source_z_m``.
+        every ``z`` and ``s`` on the same side of the dielectric's faces as
+        these two.
         """
-        eps = complex(self.relative_permittivity if permittivity is None else permittivity)
+        if self.layers:
+            return self._layered(permittivity).lines(float(z_m), float(source_z_m), tolerance)
+        eps = complex(self.relative_permittivity if permittivity is None else permittivity)  # type: ignore[arg-type]
         if not self.is_slab:
             return [(1.0 / eps, 1.0, 0.0)]
         bottom, top = float(self.bottom_z_m), float(self.top_z_m)  # type: ignore[arg-type]
@@ -187,8 +246,13 @@ class BoardDielectric:
                 break
         return [(weight, sign, shift if sign > 0.0 else shift + 2.0 * bottom) for weight, sign, shift in lines]
 
+    def _layered(self, permittivity: complex | Sequence[complex] | None) -> Any:
+        eps = self.lossy_permittivity(0.0) if permittivity is None else permittivity
+        return layered_images(self.faces_z_m, tuple(complex(value) for value in eps))  # type: ignore[union-attr]
+
     def images(
-        self, z_m: float, source_z_m: float, *, permittivity: complex | None = None, tolerance: float = IMAGE_TOLERANCE
+        self, z_m: float, source_z_m: float, *, permittivity: complex | Sequence[complex] | None = None,
+        tolerance: float = IMAGE_TOLERANCE,
     ) -> tuple[np.ndarray, np.ndarray]:
         """``(weights, heights)``: ``4 pi eps0 G = sum w / sqrt(rho^2 + h^2)`` between two heights.
 
@@ -197,9 +261,12 @@ class BoardDielectric:
         from inside, by ``-K`` from outside, and passes with ``1 +- K``.  The
         round trips sum to ``1 / (1 - K^2 exp(-2 k d))``, whose terms are
         images ``2 d`` further away each.  ``permittivity`` replaces the
-        dielectric's own (a complex one gives complex weights).
+        dielectric's own (a complex one gives complex weights), one for every
+        layer where there are several.
         """
-        eps = complex(self.relative_permittivity if permittivity is None else permittivity)
+        if self.layers:
+            return self._layered(permittivity).between(float(z_m), float(source_z_m))
+        eps = complex(self.relative_permittivity if permittivity is None else permittivity)  # type: ignore[arg-type]
         lines = self.image_lines(z_m, source_z_m, permittivity=eps, tolerance=tolerance)
         if not self.is_slab:
             return np.array([weight for weight, _, _ in lines]), np.array([abs(float(z_m) - float(source_z_m))])
@@ -308,9 +375,9 @@ class SheetPotentialOperator:
     same shape in volts.  Like the inductance operator it does not know the
     copper's shape: a cell off the conductor carries zero.
 
-    ``apply_loss`` is the derivative of the potentials with respect to a loss
-    tangent, times the dielectric's: what a lossy dielectric adds to them in
-    quadrature, to first order.
+    ``apply_loss`` is the derivative of the potentials with respect to the
+    loss tangents, times the dielectric's: what a lossy dielectric adds to
+    them in quadrature, to first order.
     """
 
     def __init__(
@@ -330,15 +397,16 @@ class SheetPotentialOperator:
         self.padded = tuple(scipy.fft.next_fast_len(max(1, 2 * n - 1), real=True) for n in (rows, cols))
         scale = 1.0 / (4.0 * math.pi * VACUUM_PERMITTIVITY)
         loss = dielectric.loss_tangent
-        eps = dielectric.relative_permittivity
+        lossy_eps = dielectric.lossy_permittivity(_COMPLEX_STEP)
         self.tables: dict[tuple[int, int], np.ndarray] = {}
         self._loss_tables: dict[tuple[int, int], np.ndarray] = {}
         kernels: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
         kernel_of: dict[tuple[int, int], tuple] = {}
         for a, z_a in enumerate(self.sheet_z_m):
             for b in range(a, len(self.sheet_z_m)):
-                weights, heights = dielectric.images(z_a, self.sheet_z_m[b], permittivity=eps * (1.0 - 1j * _COMPLEX_STEP))
-                key = (tuple(np.round(weights.real, 15)), tuple(np.round(heights / self.pitch_m, 12)))
+                weights, heights = dielectric.images(z_a, self.sheet_z_m[b], permittivity=lossy_eps)
+                key = (tuple(np.round(weights.real, 15)), tuple(np.round(weights.imag / _COMPLEX_STEP, 12)),
+                       tuple(np.round(heights / self.pitch_m, 12)))
                 kernels.setdefault(key, (weights, heights))
                 kernel_of[(a, b)] = key
 
@@ -348,7 +416,7 @@ class SheetPotentialOperator:
                 return scale * panel_potential(self.shape, self.pitch_m, heights, weights.real), None
             # the derivative's images decay a little slower than the potential's own; both are cut together
             both = panel_potential(self.shape, self.pitch_m, heights, weights.real + 1j * weights.imag / _COMPLEX_STEP)
-            return scale * both.real, scale * loss * both.imag
+            return scale * both.real, scale * both.imag
 
         with ThreadPoolExecutor(thread_budget()) as pool:
             known = dict(zip(kernels, pool.map(tabulated, kernels)))

@@ -8,7 +8,14 @@ key it states what the copper is embedded in::
 
 ``bottom_z_mm`` and ``top_z_mm`` bound the laminate, with air on both sides;
 left out, it runs from the lowest layer's upper face to the highest layer's
-lower face.
+lower face.  Cores and prepregs of different materials are stated from the
+bottom up, the height of every inner copper layer counted to the one whose
+resin fills it::
+
+    "dielectric": {"layers": [
+        {"relative_permittivity": 4.8, "loss_tangent": 0.02, "thickness_mm": 0.15},
+        {"relative_permittivity": 4.2, "loss_tangent": 0.02, "thickness_mm": 1.11},
+        {"relative_permittivity": 4.8, "loss_tangent": 0.02, "thickness_mm": 0.15}]}
 
 :func:`solve_port_capacitance_problem` gives the capacitance matrix of every
 piece of copper (:func:`~electrical.sheet_peec.sheet_capacitance.capacitance_matrix`),
@@ -354,6 +361,8 @@ def solve_port_capacitance_problem(
             "loss_tangent": dielectric.loss_tangent,
             "bottom_z_mm": None if dielectric.bottom_z_m is None else dielectric.bottom_z_m * 1e3,
             "top_z_mm": None if dielectric.top_z_m is None else dielectric.top_z_m * 1e3,
+            "layers": [{"relative_permittivity": layer.relative_permittivity, "loss_tangent": layer.loss_tangent,
+                        "thickness_mm": layer.thickness_m * 1e3} for layer in dielectric.layers],
         },
         "divided_between_pads_at_hz": frequency,
         "seconds": time.perf_counter() - started,

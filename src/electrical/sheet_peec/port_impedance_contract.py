@@ -39,7 +39,8 @@ copper of a network.
   only the division between those pins is lost.  Off by default.
 - ``dielectric`` plays no part in the impedance: it is what
   :mod:`.port_capacitance_contract` needs for the capacitance between the
-  same conductors.
+  same conductors.  A laminate of several materials states its ``layers``
+  there, from the bottom up.
 
 The thickness of each layer is cut into filaments per frequency
 (``cells_per_skin_depth``, ``maximum_filaments`` in the settings); the
@@ -67,7 +68,7 @@ from .current_field_contract import (
     _parse_geometry,
     _sheet_geometry,
 )
-from .sheet_capacitance import BoardDielectric
+from .sheet_capacitance import BoardDielectric, DielectricLayer
 from .sheet_peec import SheetMesh
 from .sheet_ports import PortPad, SheetPortImpedance, merge_pads, solve_port_impedance
 
@@ -85,20 +86,49 @@ class ProblemPad:
     net: str | None = None
 
 
+def _parse_laminate(value: Mapping[str, Any], span: tuple[float, float] | None) -> BoardDielectric:
+    """The ``layers`` of a dielectric, on ``bottom_z_mm`` or between the outer copper layers (``span``)."""
+    unknown = sorted(set(value) - {"layers", "bottom_z_mm"})
+    if unknown:
+        raise ValueError(f"a dielectric with layers takes only bottom_z_mm beside them; not {unknown}")
+    laminate = []
+    for item in value["layers"]:
+        unknown = sorted(set(item) - {"relative_permittivity", "loss_tangent", "thickness_mm"})
+        if unknown or not {"relative_permittivity", "thickness_mm"} <= set(item):
+            raise ValueError("a dielectric layer takes relative_permittivity, thickness_mm and loss_tangent")
+        laminate.append((float(item["relative_permittivity"]), float(item.get("loss_tangent", 0.0)), float(item["thickness_mm"]) * 1e-3))
+    bottom = value.get("bottom_z_mm")
+    if bottom is None:
+        if span is None:
+            raise ValueError("one copper layer does not say where the laminate lies; state bottom_z_mm")
+        total, between = math.fsum(thickness for _, _, thickness in laminate) * 1e3, span[1] - span[0]
+        if not math.isclose(total, between, rel_tol=1e-3):
+            raise ValueError(f"the dielectric's layers are {total:g} mm thick and the outer copper layers {between:g} mm apart; "
+                             "the inner copper layers' own height belongs to one of them")
+        bottom = span[0]
+        laminate = [(eps, loss, thickness * between / total) for eps, loss, thickness in laminate]
+    return BoardDielectric.of_layers([DielectricLayer(*layer) for layer in laminate], float(bottom) * 1e-3)
+
+
 def _parse_dielectric(value: Mapping[str, Any] | None, layers: tuple[CurrentFieldLayer, ...]) -> BoardDielectric | None:
     if value is None:
         return None
+    span = None
+    if len(layers) >= 2:
+        low, high = min(layers, key=lambda k: k.center_z_mm), max(layers, key=lambda k: k.center_z_mm)
+        span = low.center_z_mm + 0.5 * low.thickness_mm, high.center_z_mm - 0.5 * high.thickness_mm
+    if "layers" in value:
+        return _parse_laminate(value, span)
     unknown = sorted(set(value) - {"relative_permittivity", "loss_tangent", "bottom_z_mm", "top_z_mm"})
     if unknown:
-        raise ValueError(f"dielectric takes relative_permittivity, loss_tangent, bottom_z_mm and top_z_mm; not {unknown}")
+        raise ValueError(f"dielectric takes relative_permittivity, loss_tangent, bottom_z_mm and top_z_mm, or layers; not {unknown}")
     if "relative_permittivity" not in value:
         raise ValueError("a dielectric needs its relative_permittivity")
     bottom, top = value.get("bottom_z_mm"), value.get("top_z_mm")
     if bottom is None and top is None:
-        if len(layers) < 2:
+        if span is None:
             raise ValueError("one copper layer does not say how thick the board is; state bottom_z_mm and top_z_mm")
-        low, high = min(layers, key=lambda k: k.center_z_mm), max(layers, key=lambda k: k.center_z_mm)
-        bottom, top = low.center_z_mm + 0.5 * low.thickness_mm, high.center_z_mm - 0.5 * high.thickness_mm
+        bottom, top = span
     return BoardDielectric(
         float(value["relative_permittivity"]), float(value.get("loss_tangent", 0.0)),
         None if bottom is None else float(bottom) * 1e-3, None if top is None else float(top) * 1e-3,

@@ -58,6 +58,7 @@ from .port_impedance_contract import (
 from .sheet_barrel_charge import ViaBarrel
 from .sheet_capacitance import (
     BoardDielectric,
+    DielectricLayer,
     SheetCapacitance,
     SheetPotentialOperator,
     capacitance_matrix,
@@ -100,6 +101,7 @@ __all__ = [
     "CURRENT_FIELD_PROBLEM_SCHEMA",
     "CURRENT_FIELD_RESULT_SCHEMA",
     "BoardDielectric",
+    "DielectricLayer",
     "SheetCapacitance",
     "SheetPotentialOperator",
     "capacitance_matrix",

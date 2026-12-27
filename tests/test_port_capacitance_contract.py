@@ -286,6 +286,31 @@ def test_vias_regions_and_an_explicit_slab() -> None:
     assert thicker.capacitance.c_f[3, 3] > stated.capacitance.c_f[3, 3]
 
 
+def test_a_laminate_of_several_layers() -> None:
+    """Stated between the outer copper layers or from its own bottom; equal layers are the plain slab."""
+    def laminate(*layers, **beside) -> dict:
+        return {"layers": [dict(zip(("relative_permittivity", "loss_tangent", "thickness_mm"), layer)) for layer in layers], **beside}
+
+    gap = GAP_MM
+    plain = solve_port_capacitance_problem(_problem())
+    halves = solve_port_capacitance_problem(_problem(dielectric=laminate((4.3, 0.02, gap / 2), (4.3, 0.02, gap / 2))))
+    assert _apart(halves.capacitance.c_f, plain.capacitance.c_f) < 1e-9
+    low, high = (4.8, 0.02, gap / 4), (4.2, 0.01, 3 * gap / 4)
+    result = solve_port_capacitance_problem(_problem(dielectric=laminate(low, high)))
+    placed = solve_port_capacitance_problem(_problem(dielectric=laminate(low, high, bottom_z_mm=COPPER_MM / 2)))
+    assert _apart(placed.capacitance.c_f, result.capacitance.c_f) < 1e-9
+    assert [layer["relative_permittivity"] for layer in result.metrics["dielectric"]["layers"]] == [4.8, 4.2]
+    # over a plane wide against the gap the layers are in series
+    series = (0.25 / 4.8 + 0.75 / 4.2) ** -1
+    mean = solve_port_capacitance_problem(_problem(dielectric={"relative_permittivity": series}))
+    assert _apart(result.capacitance.c_f, mean.capacitance.c_f) < 0.01
+    for text, wrong in (("mm thick and the outer", laminate(low)), ("only bottom_z_mm", laminate(low, high, top_z_mm=1.0)),
+                        ("takes relative_permittivity, thickness_mm", {"layers": [{"relative_permittivity": 4.3}]}),
+                        ("at least one layer", {"layers": [], "bottom_z_mm": 0.0})):
+        with pytest.raises(ValueError, match=text):
+            solve_port_capacitance_problem(_problem(dielectric=wrong))
+
+
 def _via(cells, **stated) -> list[dict]:
     """A via of SW through a hole in GND to a pad below, its wall on ``cells``."""
     return [{"name": "SW_v", "cell": {"x": x, "y": y}, **stated, "segments": [
