@@ -295,7 +295,9 @@ def merge(paths: list[Path]) -> dict:
     parts = [json.loads(path.read_text()) for path in paths]
     fem = {(row["case"], row["barrels"]): row for part in parts if part["part"] == "fem" for row in part["rows"]}
     sheet = {(row["case"], row["pitch_mm"], row["extrapolated"], row["barrels"]): between_nets(row["c_f"])
-             for part in parts if part["part"] == "sheet" for row in part["rows"]}
+             for part in parts if part["part"] == "sheet" for row in part["rows"] if not row["averaged"]}
+    averaged = {(row["case"], row["pitch_mm"], row["extrapolated"]): between_nets(row["c_f"])
+                for part in parts if part["part"] == "sheet" for row in part["rows"] if row["averaged"]}
     branches = []
     for case in cases():
         limit, step = {}, {}
@@ -309,24 +311,31 @@ def merge(paths: list[Path]) -> dict:
             for j in range(i + 1, len(nets)):
                 whole, foils = limit[True][i, j], limit[False][i, j]
                 branches.append({
-                    "case": case, "branch": f"{nets[i]} - {nets[j]}", "fem_pf": whole, "fem_step": step[True][i, j] / whole - 1.0,
+                    "case": case, "branch": f"{nets[i]} - {nets[j]}", "laminate": laminate(cases()[case]["stack"]), "fem_pf": whole, "fem_step": step[True][i, j] / whole - 1.0,
                     "fem_foils_only_pf": foils, "fem_foils_only_step": step[False][i, j] / foils - 1.0,
                     "carried_by_the_barrels": 1.0 - foils / whole,
                     "sheet": [{"pitch_mm": pitch, "extrapolated": extrapolated, "pf": pf[i, j], "error": pf[i, j] / whole - 1.0,
                                "foils_only_pf": bare[i, j], "foils_only_error": bare[i, j] / whole - 1.0,
                                "error_of_the_grid": bare[i, j] / foils - 1.0,
-                               "error_of_the_barrels": (pf[i, j] - bare[i, j]) / (whole - foils) - 1.0}
+                               "error_of_the_barrels": (pf[i, j] - bare[i, j]) / (whole - foils) - 1.0,
+                               **({"mean_permittivity_pf": averaged[name, pitch, extrapolated][i, j],
+                                   "mean_permittivity_error": averaged[name, pitch, extrapolated][i, j] / whole - 1.0}
+                                  if (name, pitch, extrapolated) in averaged else {})}
                               for (name, pitch, extrapolated, walls), pf in sheet.items() if walls and name == case
                               for bare in [sheet[name, pitch, extrapolated, False]]]})
-    pitch = max(min(r["pitch_mm"] for r in b["sheet"]) for b in branches)      # the finest cells every case has
-    chosen = {b["case"] + ", " + b["branch"]: next(r for r in b["sheet"] if r["extrapolated"] and r["pitch_mm"] == pitch) for b in branches}
+    chosen = {b["case"] + ", " + b["branch"]: min((r for r in b["sheet"] if r["extrapolated"]), key=lambda r: r["pitch_mm"]) for b in branches}
     met = {k: bool(abs(r["error"]) <= CRITERION) for k, r in chosen.items()}
     return {"benchmark": "the capacitance around vias: sheet_capacitance against a 3D electrostatic FEM",
-            "environment": {part["part"]: part["environment"] for part in parts}, "measured_utc": sorted({p["measured_utc"] for p in parts}),
+            "environment": {kind: [e for k, e in enumerate(found) if e not in found[:k]] for kind in ("fem", "sheet")
+                            for found in [[part["environment"] for part in parts if part["part"] == kind]]}, "measured_utc": sorted({p["measured_utc"] for p in parts}),
             "branches": branches, "criterion": CRITERION,
-            "decision": {"adopted": all(met.values()), "what": "charge on the walls of via barrels", "cells_mm": pitch, "extrapolated": True,
+            "decision": {"adopted": all(met.values()), "what": "charge on the walls of via barrels, and the laminate layer by layer",
+                         "cells_mm": {k: r["pitch_mm"] for k, r in chosen.items()}, "extrapolated": True,
                          "error": {k: r["error"] for k, r in chosen.items()},
-                         "error_without_it": {k: r["foils_only_error"] for k, r in chosen.items()}, "within_the_criterion": met},
+                         "error_without_the_walls": {k: r["foils_only_error"] for k, r in chosen.items()},
+                         "error_with_the_mean_permittivity": {k: r["mean_permittivity_error"] for k, r in chosen.items()
+                                                              if "mean_permittivity_error" in r},
+                         "within_the_criterion": met},
             "fem_levels": [{**row, "levels": [{k: v for k, v in level.items() if k != "seconds"} for level in row["levels"]]} for row in fem.values()]}
 
 
@@ -356,8 +365,9 @@ def main() -> None:
                 for name in args.case for barrels in (True, False) if args.foils_only is None or barrels != bool(args.foils_only)]
         versions = {"ngsolve": ngsolve.__version__}
     else:
-        rows = [solve_sheet(name, pitch, extrapolate, walls)
-                for name in args.case for pitch in args.pitch_mm for extrapolate in (False, True) for walls in (True, False)]
+        rows = [solve_sheet(name, pitch, extrapolate, walls, averaged)
+                for name in args.case for pitch in args.pitch_mm for extrapolate in (False, True)
+                for walls, averaged in ((True, False), (False, False), (True, True)) if not averaged or len(laminate(cases()[name]["stack"])) > 1]
         versions = {"scipy": __import__("scipy").__version__}
     args.out.write_text(json.dumps({
         "part": args.part, "measured_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
