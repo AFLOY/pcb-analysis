@@ -1132,6 +1132,61 @@ def _mix_packed(cp: Any, packed: Any, spectra: Any, out: Any, frequencies: int, 
                                np.int32(block_frequencies)), shared_mem=shared)
 
 
+_SHORT_ROWS_SOURCE = r"""
+#include <cupy/complex.cuh>
+// y[b, i] = sum_p v[p] x[b, c[p]], p over CSR row i: one thread a row and a
+// batch member.  For matrices of a few entries a row, neighbouring rows
+// reading neighbouring entries.
+template <class V, class X>
+__global__ void short_rows(
+    const int* __restrict__ ptr, const int* __restrict__ c, const V* __restrict__ v,
+    const X* __restrict__ x, X* __restrict__ y, const int rows, const int cols, const int batch)
+{
+    const long long k = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (k >= (long long)rows * batch) return;
+    const int b = (int)(k / rows), i = (int)(k - (long long)b * rows);
+    const X* in = x + (long long)b * cols;
+    X sum(0);
+    for (int p = ptr[i]; p < ptr[i + 1]; ++p) sum += v[p] * in[c[p]];
+    y[k] = sum;
+}
+"""
+_SHORT_ROWS: dict[int, Any] = {}
+_C_TYPE = {"d": "double", "D": "complex<double>"}
+
+
+def short_row_product(cp: Any, matrix: Any, vectors: Any) -> Any:
+    """``matrix`` on each row of ``vectors`` ``(B, columns)``, or on one vector: ``(B, rows)``.
+
+    For the matrices of a product that hold a few entries a row: the strands'
+    grid maps, the incidence and the face sheets' coupling.  cuSPARSE spends
+    on each call what balancing long rows would need (0.1 mm hot loop on an
+    A100, one read of the grid for two vectors: 1.29 ms, 0.024 ms here; the
+    coupling 1.19 and 0.07 ms).  It keeps the matrices with long, uneven rows
+    (the strands' precorrection).
+    """
+    if vectors.ndim == 1:
+        return short_row_product(cp, matrix, vectors[None])[0]
+    module = getattr(cp, "RawModule", None)
+    if module is None:  # NumPy standing in for CuPy
+        return cp.ascontiguousarray((matrix @ vectors.T).T)
+    key = id(cp)
+    if key not in _SHORT_ROWS:
+        _SHORT_ROWS[key] = module(code=_SHORT_ROWS_SOURCE, name_expressions=[
+            f"short_rows<{_C_TYPE[v]}, {_C_TYPE[x]}>" for v, x in ("dd", "dD", "DD")
+        ])
+    vectors = cp.ascontiguousarray(vectors)
+    batch, (rows, cols) = vectors.shape[0], matrix.shape
+    out = cp.empty((batch, rows), dtype=vectors.dtype)
+    if out.size:
+        kernel = _SHORT_ROWS[key].get_function(
+            f"short_rows<{_C_TYPE[matrix.data.dtype.char]}, {_C_TYPE[vectors.dtype.char]}>"
+        )
+        kernel(((out.size + 255) // 256,), (256,), (matrix.indptr, matrix.indices, matrix.data, vectors, out,
+                                                     np.int32(rows), np.int32(cols), np.int32(batch)))
+    return out
+
+
 _LAYER_PAIR_MIX: dict[int, Any] = {}
 
 
@@ -1286,22 +1341,22 @@ def _device_flux(
     batch = currents.shape[0]
     full_currents = cp.zeros((batch, mesh.branch_count), dtype=cp.float64)
     full_currents[:, active_branches_device] = currents
-    grid_x = cp.zeros((batch, len(mesh.stackup), rows, cols), dtype=cp.float64)
-    grid_y = cp.zeros_like(grid_x)
+    grid_shape = (batch, len(mesh.stackup), rows, cols)
     x_count = len(mesh.branch_x)
     y_count = len(mesh.branch_y)
     # the vertical branches follow the in-plane ones; a stranded mesh's
     # appended strands come after them
     z_stop = x_count + y_count + len(mesh.via_branches)
     if projection is None:
+        grid_x = cp.zeros(grid_shape, dtype=cp.float64)
+        grid_y = cp.zeros_like(grid_x)
         grid_x[:, indices.x_layer, indices.x_row, indices.x_col] = full_currents[:, :x_count]
         grid_y[:, indices.y_layer, indices.y_row, indices.y_col] = full_currents[:, x_count : x_count + y_count]
     else:
         # Edge strands: every strand spread over its three grid positions
         # across its branch (StrandedSheetMesh.scatter as one sparse product).
-        columns = cp.ascontiguousarray(full_currents.T)
-        grid_x = cp.ascontiguousarray((projection.scatter_x @ columns).T).reshape(grid_x.shape)
-        grid_y = cp.ascontiguousarray((projection.scatter_y @ columns).T).reshape(grid_y.shape)
+        grid_x = short_row_product(cp, projection.scatter_x, full_currents).reshape(grid_shape)
+        grid_y = short_row_product(cp, projection.scatter_y, full_currents).reshape(grid_shape)
     if has_vertical:
         grid_z = cp.zeros((batch, len(levels), rows, cols), dtype=cp.float64)
         grid_z[:, indices.z_level, indices.z_row, indices.z_col] = full_currents[:, x_count + y_count : z_stop]
@@ -1316,13 +1371,11 @@ def _device_flux(
     else:
         # read back with the same weights, and what the grid gets wrong
         # about the strands added at branch level (the precorrection)
-        gathered = (
-            projection.gather_x @ cp.ascontiguousarray(flux_x.reshape(batch, -1).T)
-            + projection.gather_y @ cp.ascontiguousarray(flux_y.reshape(batch, -1).T)
-        )
+        full_output = short_row_product(cp, projection.gather_x, flux_x.reshape(batch, -1))
+        full_output += short_row_product(cp, projection.gather_y, flux_y.reshape(batch, -1))
         if projection.correction is not None:
-            gathered = gathered + projection.correction @ columns
-        full_output = cp.ascontiguousarray(gathered.T)
+            # full_currents.T is column-major as it stands, the order cuSPARSE wants
+            full_output += (projection.correction @ full_currents.T).T
     if flux_z is not None:
         full_output[:, x_count + y_count : z_stop] = flux_z[:, indices.z_level, indices.z_row, indices.z_col]
     return full_output[:, active_branches_device]
@@ -1660,18 +1713,23 @@ def _solve_group_cuda(
     def _flux(currents: Any) -> Any:
         return _device_flux(cp, mesh, cuda_operator, indices, projection, active_branches_device, currents)
 
+    transposed = reduced.T.tocsr()
+
     def impedance(currents: Any) -> Any:
         # the real and imaginary parts are one batch of two: one read of the operator
         parts = _flux(cp.stack([currents.real, currents.imag]))
         local = resistance_device * currents
         if coupling is not None:
-            local = local + coupling @ currents
+            local = local + short_row_product(cp, coupling, currents)
         return local + 1j * omega * (parts[0] + 1j * parts[1])
 
     def saddle(vector: Any) -> Any:
         currents = vector[:branches]
         voltages = vector[branches:]
-        return cp.concatenate([impedance(currents) - reduced @ voltages, reduced.T @ currents])
+        return cp.concatenate([
+            impedance(currents) - short_row_product(cp, reduced, voltages),
+            short_row_product(cp, transposed, currents),
+        ])
 
     def saddle_many(vectors: Any) -> Any:
         """``saddle`` of each row of ``vectors`` (k, size): one operator application for all."""
@@ -1684,10 +1742,10 @@ def _solve_group_cuda(
         count = vectors.shape[0]
         parts = _flux(cp.concatenate([currents.real, currents.imag]))
         flux = parts[:count] + 1j * parts[count:]
-        top = resistance_device[None, :] * currents + 1j * omega * flux - (reduced @ voltages.T).T
+        top = resistance_device[None, :] * currents + 1j * omega * flux - short_row_product(cp, reduced, voltages)
         if coupling is not None:
-            top = top + (coupling @ currents.T).T
-        return cp.concatenate([top, (reduced.T @ currents.T).T], axis=1)
+            top = top + short_row_product(cp, coupling, currents)
+        return cp.concatenate([top, short_row_product(cp, transposed, currents)], axis=1)
 
     # Excitations of one reduction share the factors; with cuDSS they are also
     # solved together, every product and preconditioner application taking
