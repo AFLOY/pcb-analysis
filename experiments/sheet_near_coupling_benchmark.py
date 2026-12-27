@@ -1,26 +1,17 @@
-"""The near preconditioner with its couplings between cells whole against scaled: iterations, time, memory, answer.
+"""The near preconditioner with its couplings to the next cells whole against tapered: iterations, time, memory, answer.
 
-``sheet_peec.NEAR_COUPLING_SCALE`` is the share of its coupling to the next cells a branch keeps in the near
-preconditioner where a cell's reactance is above ``NEAR_COUPLING_REACTANCE`` times its resistance.  Each case below is
-solved with the couplings whole (before) and by the solver's own rule, one process a run, the two taking turns; the part
-``scan`` solves a few cases over the scale instead, whatever their reactance.  The operator does not depend on the
-scale, so the answers have to agree.
+``sheet_peec._near_taper`` keeps 1 of a coupling within a cell, 1/2 to the next cell and 1/4 diagonally.  Each case below
+is solved with the couplings whole (before) and with the taper, one process a run.  The operator does not depend on the
+taper, so the answers have to agree.  ``CRITERIA`` was written before the comparison was run.
 
-``CRITERIA`` was written before the first comparison and has not been changed.  That comparison scaled the couplings at
-every frequency and failed one case; its rows are kept (``--unconditional``).  The scale and the reactance ratio were
-chosen on the cases marked ``chosen_on``; the others were added with the rule and had not been solved with it.
+    P=.venv/bin/python; S=experiments/sheet_near_coupling_benchmark.py; O=benchmark-results/near_taper
+    $P $S --part small --out ${O}_small.json                # likewise --part large, --part spectrum
+    $P $S --remeasure ${O}_small.json ${O}_large.json --out benchmark-results/remeasured.json
+    $P $S --merge ${O}_*.json --second benchmark-results/remeasured.json --out docs/SHEET_NEAR_COUPLING_RESULTS.json
 
-    P=.venv/bin/python; S=experiments/sheet_near_coupling_benchmark.py
-    $P $S --part small --out benchmark-results/near_coupling_small.json     # likewise --part large, --part scan
-    $P $S --merge benchmark-results/near_coupling_*.json --unconditional benchmark-results/unconditional_*.json \
-        --out docs/SHEET_NEAR_COUPLING_RESULTS.json
-
-Two at a time and three runs a side, solves of one and the same matrix differed by up to 1.27x in time.  ``--remeasure``
-therefore repeats every case whose wall ratio came out above ``CLOSE``, passed or not, alone and ``REPEATS`` runs a side;
-the merged record judges those cases by the second measurement and keeps the first.
-
-    $P $S --remeasure benchmark-results/near_coupling_*.json --out benchmark-results/remeasured.json    # then --merge ... --second
-
+Two at a time, solves of one and the same matrix differ by up to 1.27x in time.  ``--remeasure`` therefore repeats every
+case whose wall ratio came out above ``CLOSE``, passed or not, alone and ``REPEATS`` runs a side, and the merged record
+judges those cases by it.  ``spectrum`` finds the smallest eigenvalue of the near inductance of the smaller meshes.
 ``--problem name=file.json.gz`` adds a ``port-impedance-problem/v1`` of a board that is not in this repository.
 """
 from __future__ import annotations
@@ -45,45 +36,49 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "experiments"), str(ROOT / "tests")]
 
-BEFORE = 1.0
-SCAN = (1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.0)
-SOLUTION_TOLERANCE, WALL_RATIO, MEMORY_RATIO = 1e-6, 1.10, 1.05
+SOLUTION_TOLERANCE, WALL_RATIO, WALL_RATIO_LOW, MEMORY_RATIO = 1e-6, 1.10, 1.35, 1.05
 CRITERIA = (
-    "the scaled couplings are adopted when in every case they converge; where the whole ones converge too the answers agree "
-    f"to {SOLUTION_TOLERANCE:g} of the largest entry, the median wall time of the solve is at most {WALL_RATIO:g}x and the "
-    f"peak RSS at most {MEMORY_RATIO:g}x theirs"
+    "the taper is adopted when in every case it converges; where the whole couplings converge too the answers agree "
+    f"to {SOLUTION_TOLERANCE:g} of the largest entry, the median wall time of the solve is at most {WALL_RATIO:g}x -- "
+    f"{WALL_RATIO_LOW:g}x for the planes at 800 kHz, where the resistance covers the whole couplings' negative directions and "
+    f"a slower solve was accepted for having nothing to tune -- and the peak RSS at most {MEMORY_RATIO:g}x theirs"
 )
-# name: (part, chosen_on, repeats, fixture arguments).  max_iterations counts restart cycles of 120.
+# name: (part, fixture arguments).  max_iterations counts restart cycles of 120.
 CASES = {
-    "plane 0.5 mm, 800 kHz": ("small", True, 3, ("plane", 0.5, 8e5, "near")),
-    "plane 0.25 mm, 800 kHz": ("small", True, 3, ("plane", 0.25, 8e5, "near")),
-    "plane 0.2 mm, 800 kHz": ("small", True, 3, ("plane", 0.2, 8e5, "near")),
-    "plane 0.25 mm, 30 MHz": ("small", True, 3, ("plane", 0.25, 3e7, "near")),
-    "plane 0.25 mm, 800 kHz, block": ("small", True, 3, ("plane", 0.25, 8e5, "block")),
-    "hot loop 0.4 mm, 1 MHz": ("small", True, 3, ("hot", "0p4mm", 1e6)),
-    "hot loop 0.2 mm, 1 MHz": ("small", True, 3, ("hot", "0p2mm", 1e6)),
-    "strip pair 0.2 mm, one filament, 30 MHz": ("small", True, 3, ("strip", 0.2, 3e7, {"maximum_filaments": 1, "edge_strands": False})),
-    "strip pair 0.4 mm, filaments, 30 MHz": ("small", True, 3, ("strip", 0.4, 3e7, {"maximum_filaments": 64, "edge_strands": False})),
-    "strip pair 0.4 mm, edge strands, 30 MHz": ("small", True, 3, ("strip", 0.4, 3e7, {"maximum_filaments": 64})),
-    "strip line, graded grid (pFFT), 1 MHz": ("small", True, 3, ("graded", 1e6)),
-    "strip line, graded grid (pFFT), 30 MHz": ("small", True, 3, ("graded", 3e7)),
-    "boost stage, 3 ports, 1 MHz": ("small", True, 3, ("boost", 1e6)),
-    "boost stage, 3 ports, 30 MHz": ("small", True, 1, ("boost", 3e7)),
-    "boost stage, 3 ports, 100 MHz": ("small", True, 1, ("boost", 1e8)),
-    "boost stage, 3 ports, 10 MHz": ("small", False, 3, ("boost", 1e7)),
-    "strip pair 0.2 mm, edge strands, 1 MHz": ("small", False, 3, ("strip", 0.2, 1e6, {"maximum_filaments": 64})),
-    "strip pair 0.2 mm, edge strands, 10 MHz": ("small", False, 3, ("strip", 0.2, 1e7, {"maximum_filaments": 64})),
-    "plane 0.15 mm, 5 MHz": ("large", False, 3, ("plane", 0.15, 5e6, "near")),
-    "plane 0.1 mm, 8 MHz": ("large", False, 1, ("plane", 0.1, 8e6, "near")),
-    "hot loop 0.1 mm, 1 MHz": ("large", False, 1, ("hot", "0p1mm", 1e6)),
-    "hot loop 0.4 mm, 30 MHz": ("large", True, 1, ("hot", "0p4mm", 3e7)),
-    "hot loop 0.2 mm, 30 MHz": ("large", True, 1, ("hot", "0p2mm", 3e7)),
-    "hot loop 0.1 mm, 30 MHz": ("large", True, 1, ("hot", "0p1mm", 3e7)),
-    "strip pair 0.2 mm, filaments, 30 MHz": ("large", True, 1, ("strip", 0.2, 3e7, {"maximum_filaments": 64, "edge_strands": False})),
-    "plane 0.1 mm, 800 kHz": ("large", True, 3, ("plane", 0.1, 8e5, "near")),
+    "plane 0.5 mm, 800 kHz": ("small", ("plane", 0.5, 8e5, "near")),
+    "plane 0.25 mm, 800 kHz": ("small", ("plane", 0.25, 8e5, "near")),
+    "plane 0.2 mm, 800 kHz": ("small", ("plane", 0.2, 8e5, "near")),
+    "plane 0.25 mm, 30 MHz": ("small", ("plane", 0.25, 3e7, "near")),
+    "plane 0.25 mm, 800 kHz, block": ("small", ("plane", 0.25, 8e5, "block")),
+    "plane 0.5 mm, 30 MHz, block": ("block", ("plane", 0.5, 3e7, "block")),
+    "plane 0.25 mm, 30 MHz, block": ("block", ("plane", 0.25, 3e7, "block")),
+    "hot loop 0.4 mm, no strands, 1 MHz, block": ("block", ("hot", "0p4mm", 1e6, {"preconditioner": "block", "edge_strands": False})),
+    "hot loop 0.4 mm, no strands, 30 MHz, block": ("block", ("hot", "0p4mm", 3e7, {"preconditioner": "block", "edge_strands": False})),
+    "hot loop 0.4 mm, 1 MHz": ("small", ("hot", "0p4mm", 1e6)),
+    "hot loop 0.2 mm, 1 MHz": ("small", ("hot", "0p2mm", 1e6)),
+    "strip pair 0.2 mm, one filament, 30 MHz": ("small", ("strip", 0.2, 3e7, {"maximum_filaments": 1, "edge_strands": False})),
+    "strip pair 0.4 mm, filaments, 30 MHz": ("small", ("strip", 0.4, 3e7, {"maximum_filaments": 64, "edge_strands": False})),
+    "strip pair 0.4 mm, edge strands, 30 MHz": ("small", ("strip", 0.4, 3e7, {"maximum_filaments": 64})),
+    "strip line, graded grid (pFFT), 1 MHz": ("small", ("graded", 1e6)),
+    "strip line, graded grid (pFFT), 30 MHz": ("small", ("graded", 3e7)),
+    "boost stage, 3 ports, 1 MHz": ("small", ("boost", 1e6)),
+    "boost stage, 3 ports, 30 MHz": ("small", ("boost", 3e7)),
+    "boost stage, 3 ports, 100 MHz": ("small", ("boost", 1e8)),
+    "boost stage, 3 ports, 10 MHz": ("small", ("boost", 1e7)),
+    "strip pair 0.2 mm, edge strands, 1 MHz": ("small", ("strip", 0.2, 1e6, {"maximum_filaments": 64})),
+    "strip pair 0.2 mm, edge strands, 10 MHz": ("small", ("strip", 0.2, 1e7, {"maximum_filaments": 64})),
+    "plane 0.15 mm, 5 MHz": ("large", ("plane", 0.15, 5e6, "near")),
+    "plane 0.1 mm, 8 MHz": ("large", ("plane", 0.1, 8e6, "near")),
+    "hot loop 0.1 mm, 1 MHz": ("large", ("hot", "0p1mm", 1e6)),
+    "hot loop 0.4 mm, 30 MHz": ("large", ("hot", "0p4mm", 3e7)),
+    "hot loop 0.2 mm, 30 MHz": ("large", ("hot", "0p2mm", 3e7)),
+    "hot loop 0.1 mm, 30 MHz": ("large", ("hot", "0p1mm", 3e7)),
+    "strip pair 0.2 mm, filaments, 30 MHz": ("large", ("strip", 0.2, 3e7, {"maximum_filaments": 64, "edge_strands": False})),
+    "plane 0.1 mm, 800 kHz": ("large", ("plane", 0.1, 8e5, "near")),
 }
-SCANNED = ("plane 0.5 mm, 800 kHz", "hot loop 0.4 mm, 1 MHz", "strip pair 0.2 mm, one filament, 30 MHz",
-           "strip pair 0.4 mm, filaments, 30 MHz")
+SPECTRUM = ("plane 0.5 mm, 800 kHz", "hot loop 0.4 mm, 1 MHz", "hot loop 0.4 mm, 30 MHz", "strip pair 0.2 mm, one filament, 30 MHz",
+            "strip pair 0.4 mm, filaments, 30 MHz", "strip pair 0.4 mm, edge strands, 30 MHz",
+            "strip line, graded grid (pFFT), 30 MHz")
 CYCLES = 10                      # of 120 iterations; the large cases may take what they need
 RESTART = 120
 CLOSE, REPEATS = 0.9, 5
@@ -136,7 +131,7 @@ def _answer(fixture, cycles):
         from sheet_cuda_hot_loop_benchmark import load_problem
 
         value = load_problem(rest[0])
-        return field(dict(value, frequency_hz=rest[1]), value["solver_settings"])
+        return field(dict(value, frequency_hz=rest[1]), {**value["solver_settings"], **(rest[2] if len(rest) > 2 else {})})
     if kind == "strip":
         from test_sheet_peec_edge_strands import _strip_pair
 
@@ -151,23 +146,13 @@ def _answer(fixture, cycles):
     raise ValueError(kind)
 
 
-def _run(fixture, scale, cycles, spectrum, out):
-    """One solve in this process: the AC solves' iterations, residual and time, the process's peak memory.
-
-    ``scale``: the couplings' whatever the reactance; ``None``: the solver's own rule.
-    """
+def _run(fixture, tapered, cycles, spectrum, out):
+    """One solve in this process: the AC solves' iterations, residual and time, the process's peak memory."""
     from electrical.sheet_peec import near_factor, sheet_peec
 
-    if scale is not None:
-        sheet_peec._near_coupling_scale = lambda *arguments: float(scale)
-    solves, entries, matrices, scales = [], [], [], []
-    rule = sheet_peec._near_coupling_scale
-
-    def ruled(*arguments):
-        scales.append(rule(*arguments))
-        return scales[-1]
-
-    sheet_peec._near_coupling_scale = ruled
+    if not tapered:
+        sheet_peec._near_taper = lambda rows, columns: np.ones(np.broadcast(rows, columns).shape)
+    solves, entries, matrices = [], [], []
     solve_ac, near_of = sheet_peec._solve_ac, sheet_peec._near_impedance
 
     def timed(*arguments, **options):
@@ -196,7 +181,7 @@ def _run(fixture, scale, cycles, spectrum, out):
     answer, tolerance = _answer(fixture, cycles)
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
     record = {
-        "scale": scales[-1], "branches": int(matrices[-1].shape[0]), "tolerance": tolerance,
+        "tapered": tapered, "branches": int(matrices[-1].shape[0]), "tolerance": tolerance,
         "iterations": [s[0] for s in solves], "residual": max(s[1] for s in solves), "converged": all(s[2] for s in solves),
         "solve_s": sum(s[3] for s in solves), "peak_rss_mb": round(peak, 1), "near_entries": entries[-1],
         "factor_entries": factored[-1] if factored else None,
@@ -224,15 +209,15 @@ def _lowest(near):
     return lowest
 
 
-def _child(name, fixture, scale, cycles, limit, folder, tag, spectrum=False):
-    out = Path(folder) / f"{abs(hash((name, scale, tag)))}.json"
-    command = [sys.executable, __file__, "--child", json.dumps([fixture, scale, cycles, spectrum]), "--out", str(out)]
+def _child(name, fixture, tapered, cycles, limit, folder, tag, spectrum=False):
+    out = Path(folder) / f"{abs(hash((name, tapered, tag, spectrum)))}.json"
+    command = [sys.executable, __file__, "--child", json.dumps([fixture, tapered, cycles, spectrum]), "--out", str(out)]
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=limit)
     except subprocess.TimeoutExpired:
-        return {"scale": scale, "converged": False, "stopped_after_s": limit}, None
+        return {"tapered": tapered, "converged": False, "stopped_after_s": limit}, None
     if done.returncode:
-        return {"scale": scale, "converged": False, "failed": done.stderr.strip().splitlines()[-1][:200]}, None
+        return {"tapered": tapered, "converged": False, "failed": done.stderr.strip().splitlines()[-1][:200]}, None
     return json.loads(out.read_text()), np.load(str(out) + ".npy")
 
 
@@ -250,30 +235,49 @@ def _difference(runs, reference):
     return None if a is None or b is None else float(np.abs(a - b).max() / np.abs(b).max())
 
 
-def compare(name, chosen_on, repeats, fixture, cycles, limit, folder):
-    runs = {BEFORE: [], None: []}
+def compare(name, repeats, fixture, cycles, limit, folder):
+    runs = {False: [], True: []}
     for turn in range(repeats):
-        for scale in (BEFORE, None) if turn % 2 == 0 else (None, BEFORE):
-            runs[scale].append(_child(name, fixture, scale, cycles, limit, folder, turn))
-    before, after = _median(runs[BEFORE]), _median(runs[None])
-    row = {"case": name, "chosen_on": chosen_on, "before": before, "after": after, "restart_cycles_allowed": cycles}
+        for tapered in (False, True) if turn % 2 == 0 else (True, False):
+            runs[tapered].append(_child(name, fixture, tapered, cycles, limit, folder, turn))
+    before, after = _median(runs[False]), _median(runs[True])
+    allowed = WALL_RATIO_LOW if name.startswith("plane") and "800 kHz" in name else WALL_RATIO
+    row = {"case": name, "before": before, "after": after, "restart_cycles_allowed": cycles, "wall_ratio_allowed": allowed}
     both = before["converged"] and after["converged"]
     if both:
-        row["difference"] = _difference(runs[None], runs[BEFORE])
+        row["difference"] = _difference(runs[True], runs[False])
         row["wall_ratio"] = after["solve_s"] / before["solve_s"]
         row["memory_ratio"] = after["peak_rss_mb"] / before["peak_rss_mb"]
     row["passes"] = bool(after["converged"] and (not both or (
-        row["difference"] <= SOLUTION_TOLERANCE and row["wall_ratio"] <= WALL_RATIO and row["memory_ratio"] <= MEMORY_RATIO)))
+        row["difference"] <= SOLUTION_TOLERANCE and row["wall_ratio"] <= allowed and row["memory_ratio"] <= MEMORY_RATIO)))
     print(f"{name:42s} {before.get('iterations')} {before.get('solve_s')} s -> {after.get('iterations')} {after.get('solve_s')} s "
-          f"diff {row.get('difference')} mem {row.get('memory_ratio')} {'pass' if row['passes'] else 'FAIL'}", flush=True)
+          f"ratio {row.get('wall_ratio')} diff {row.get('difference')} mem {row.get('memory_ratio')} {'pass' if row['passes'] else 'FAIL'}", flush=True)
     return row
 
 
-def scan(name, fixture, limit, folder):
-    runs = {scale: [_child(name, fixture, scale, CYCLES, limit, folder, "scan", True)] for scale in SCAN}
-    rows = [dict(_median(runs[scale]), difference=_difference(runs[scale], runs[0.6])) for scale in SCAN]
-    print(name, [(r["scale"], r.get("iterations"), r.get("lowest_eigenvalue")) for r in rows], flush=True)
-    return {"case": name, "scales": rows}
+def spectrum(name, limit, folder):
+    """The smallest eigenvalue of the near reactance before and after, on one restart cycle's solve."""
+    lowest = [_child(name, CASES[name][1], tapered, 1, limit, folder, "spectrum", True)[0].get("lowest_eigenvalue")
+              for tapered in (False, True)]
+    print(name, lowest, flush=True)
+    return {"case": name, "whole": lowest[0], "tapered": lowest[1]}
+
+
+def _superseded(record):
+    """The two fitted rules measured before the taper, a line a case."""
+    def lines(cases):
+        return [{"case": r["case"], "iterations_before": r["before"].get("iterations"), "iterations": r["after"].get("iterations"),
+                 "wall_ratio": r.get("wall_ratio"), "passes": r["passes"]} for r in cases]
+
+    every = record["scaled_at_every_frequency"]
+    return {
+        "scaled_by_0.6_at_every_frequency": {"commit": every["commit"], "adopted": False, "cases": lines(every["cases"])},
+        "scaled_by_0.6_above_a_reactance_of_twice_the_resistance": {
+            "commit": record["environment"]["commit"], "adopted": False, "criteria": record["decision"]["criteria"],
+            "cases": lines(record["cases"])},
+        "iterations_over_the_scale": [{"case": r["case"], "scales": [
+            {k: q.get(k) for k in ("scale", "iterations", "lowest_eigenvalue")} for q in r["scales"]]} for r in record["scan"]],
+    }
 
 
 def _environment():
@@ -291,17 +295,16 @@ def _environment():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--part", choices=("small", "large", "scan", "problem"))
+    parser.add_argument("--part", choices=("small", "large", "block", "spectrum", "problem"))
     parser.add_argument("--case", action="append", help="only the cases whose name contains this")
     parser.add_argument("--problem", action="append", default=[], metavar="NAME=FILE")
-    parser.add_argument("--held-out", action="store_true", help="--problem was not solved with the scale before")
     parser.add_argument("--frequency", type=float, action="append", help="of --problem")
-    parser.add_argument("--jobs", type=int, default=4, help="cases solved side by side, one core each")
+    parser.add_argument("--jobs", type=int, default=2, help="cases solved side by side, one core each")
     parser.add_argument("--time-limit", type=float, default=60.0, help="seconds one solve may take")
     parser.add_argument("--merge", nargs="+")
     parser.add_argument("--remeasure", nargs="+", help="part files: repeat their cases whose wall ratio is above CLOSE")
     parser.add_argument("--second", help="with --merge: the file --remeasure wrote")
-    parser.add_argument("--unconditional", nargs="+", default=[], help="with --merge: the runs that scaled at every frequency")
+    parser.add_argument("--superseded", help="with --merge: the record of the fitted rules this one replaced")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
@@ -311,17 +314,13 @@ def main():
     if args.merge:
         parts = [json.loads(Path(p).read_text()) for p in sorted(args.merge)]
         rows = [row for part in parts for row in part["cases"]]
-        first = [json.loads(Path(p).read_text()) for p in sorted(args.unconditional)]
         second = {row["case"]: row for row in json.loads(Path(args.second).read_text())["cases"]} if args.second else {}
         rows = [dict(second[r["case"]], first_measurement=r) if r["case"] in second else r for r in rows]
         report = {
-            "benchmark": "sheet PEEC near preconditioner: couplings between cells whole (before) against scaled",
+            "benchmark": "sheet PEEC near preconditioner: couplings to the next cells whole (before) against tapered",
             "measured_utc": max(p["measured_utc"] for p in parts), "environment": parts[0]["environment"],
-            "settings": parts[0]["settings"], "cases": rows, "scan": [row for part in parts for row in part["scan"]],
-            "scaled_at_every_frequency": {
-                "adopted": False, "commit": first[0]["environment"]["commit"] if first else None,
-                "failed_cases": [r["case"] for part in first for r in part["cases"] if not r["passes"]],
-                "cases": [row for part in first for row in part["cases"]]},
+            "settings": parts[0]["settings"], "cases": rows, "smallest_eigenvalue": [row for part in parts for row in part["spectrum"]],
+            "superseded": _superseded(json.loads(Path(args.superseded).read_text())) if args.superseded else None,
             "decision": {"adopted": bool(rows) and all(r["passes"] for r in rows), "criteria": CRITERIA,
                          "measurement": (f"two cases at a time; those with a wall ratio above {CLOSE:g} again alone, {REPEATS} runs a "
                                          "side, and judged by that (first_measurement keeps the other)") if second else "one pass",
@@ -330,24 +329,25 @@ def main():
         }
     else:
         chosen = {n: c for n, c in CASES.items() if not args.case or any(k in n for k in args.case)}
-        rows, scans = [], []
+        rows, lowest = [], []
         with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
             if args.remeasure:
-                close = [r["case"] for p in sorted(args.remeasure) for r in json.loads(Path(p).read_text())["cases"]
-                         if r.get("wall_ratio", 0.0) > CLOSE and r["case"] in CASES]
-                rows = [compare(n, CASES[n][1], REPEATS, CASES[n][3], CYCLES, args.time_limit, folder) for n in close]
-            elif args.part == "scan":
-                scans = list(pool.map(lambda n: scan(n, CASES[n][3], args.time_limit, folder), [n for n in SCANNED if n in chosen]))
+                close = [r["case"] for p in args.remeasure for r in json.loads(Path(p).read_text())["cases"]
+                         if r.get("wall_ratio", 0.0) > CLOSE]
+                rows = [compare(n, REPEATS, CASES[n][1], CYCLES, args.time_limit, folder) for n in close]
+            elif args.part == "spectrum":
+                small = [r for r in chosen if r in SPECTRUM]
+                lowest = list(pool.map(lambda n: spectrum(n, args.time_limit, folder), small))
             elif args.part == "problem":
                 jobs = [(f"{p.split('=', 1)[0]}, {f / 1e6:g} MHz", ("file", p.split("=", 1)[1], f)) for p in args.problem for f in args.frequency]
-                rows = list(pool.map(lambda j: compare(j[0], not args.held_out, 1, j[1], CYCLES, args.time_limit, folder), jobs))
+                rows = list(pool.map(lambda j: compare(j[0], 1, j[1], CYCLES, args.time_limit, folder), jobs))
             else:
-                cycles = CYCLES if args.part == "small" else 200
-                rows = list(pool.map(lambda n: compare(n, *chosen[n][1:], cycles, args.time_limit, folder),
+                cycles = 200 if args.part == "large" else CYCLES
+                rows = list(pool.map(lambda n: compare(n, 1, chosen[n][1], cycles, args.time_limit, folder),
                                      [n for n, c in chosen.items() if c[0] == args.part]))
         report = {"measured_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "environment": _environment(),
                   "settings": {"restart": RESTART, "threads_per_solve": 1, "solution_tolerance": SOLUTION_TOLERANCE},
-                  "cases": rows, "scan": scans}
+                  "cases": rows, "spectrum": lowest}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(report, indent=1) + "\n")
 

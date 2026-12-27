@@ -649,7 +649,7 @@ The reference at tolerance 1e-9 is 3.054796. The near and block tables
 before the next section predate the change; the next section measures both
 again with it.
 
-### Couplings between cells, scaled where the reactance rules (`SHEET_NEAR_COUPLING_RESULTS.json`)
+### Couplings to the next cells, tapered (`SHEET_NEAR_COUPLING_RESULTS.json`)
 
 GMRES did not converge on the copper of TI's LM5145EVM-HD-20A at 30 MHz, and took thousands of
 iterations on the 0.4 mm hot loop. `L_near` is the cause: a sheet's partial
@@ -658,81 +658,95 @@ alternate from cell to cell the couplings kept outweigh the self terms, and
 once the resistance no longer covers that, the preconditioner points the wrong
 way in those directions. The operator itself is not affected.
 
-The couplings to another cell are now scaled by `NEAR_COUPLING_SCALE` = 0.6
-where a cell's `omega L` is above `NEAR_COUPLING_REACTANCE` = 2 times its `R`
-(medians over the mesh; a cell's filaments and strands in parallel). Those within a cell --
-filaments, strands, stacked barrels -- stay whole. Below that ratio
-the matrix is the earlier one, bit for bit. The pattern does not change, so
-neither does the storage, and the operator, hence the answer, does not depend
-on the scale.
+The couplings are now tapered with the distance between the two cells: 1 within
+a cell (filaments, strands, stacked barrels), 1/2 to the next cell, 1/4
+diagonally, 0 beyond. These are not fitted. Lay blocks of 2 x 2 cells over the
+grid and keep the couplings within a block: what is left of a definite matrix
+is definite. The blocks can be laid four ways, and the weights are how many of
+the four have the two cells in one block, so the tapered matrix is the mean of
+four definite ones, on any mesh and at any frequency. It serves `near`, under every
+factorisation, and `block`, which share the matrix; `diagonal` has no such couplings.
 
-GMRES iterations over the scale, applied whatever the reactance, and in
-brackets the smallest eigenvalue of `L_near` with a branch's own term as 1:
+Smallest eigenvalue of the near reactance, a branch's own term as 1:
 
-| Couplings to the next cells x | plane 0.5 mm, 800 kHz | hot loop 0.4 mm, 1 MHz | strip pair 0.2 mm, one filament, 30 MHz | strip pair 0.4 mm, filaments, 30 MHz |
-|---:|---:|---:|---:|---:|
-| 1.0 | 43 (-0.05) | 69 (-0.83) | 1087 (-0.41) | 178 (-2.15) |
-| 0.9 | 35 (+0.05) | 60 (-0.64) | 528 (-0.27) | 75 (-1.34) |
-| 0.8 | 34 (+0.16) | 54 (-0.46) | 83 (-0.13) | 31 (-0.54) |
-| 0.7 | 34 (+0.26) | 51 (-0.28) | 40 (+0.01) | 25 (-0.04) |
-| 0.6 | 35 (+0.37) | 49 (-0.10) | 40 (+0.15) | 25 (+0.01) |
-| 0.5 | 37 (+0.47) | 57 (+0.09) | 41 (+0.29) | 27 (+0.01) |
-| 0.4 | 39 (+0.58) | 48 (+0.19) | 56 (+0.43) | 30 (+0.01) |
-| 0.0 | 66 (+1.00) | 81 (+0.20) | 113 (+1.00) | 58 (+0.01) |
-
-0.5 to 0.7 differ by at most 8 iterations. 0.6 is definite on three of the four;
-on the hot loop with its edge strands it is not (-0.10), and converges all the same.
+| Case | Whole | Tapered |
+|---|---:|---:|
+| plane 0.5 mm, 800 kHz | -0.052 | +0.482 |
+| hot loop 0.4 mm, 1 MHz | -0.826 | +0.181 |
+| strip pair 0.2 mm, one filament, 30 MHz | -0.414 | +0.293 |
+| strip pair 0.4 mm, filaments, 30 MHz | -2.151 | +0.009 |
+| strip pair 0.4 mm, edge strands, 30 MHz | -0.593 | +0.093 |
+| strip line, graded grid (pFFT), 30 MHz | -0.177 | +0.266 |
+| hot loop 0.4 mm, 30 MHz | -0.826 | +0.049 |
 
 `experiments/sheet_near_coupling_benchmark.py`, AMD Ryzen 7 9700X 8-Core Processor,
-Python 3.12.14, NumPy 2.3.5, SciPy 1.17.1, near factored by MUMPS, one thread, restart 120,
-tolerance 1e-9 (1e-6 for the boost stage and the LM5145EVM). The cases where the rule scales; `*`: not
-solved with the scale before the rule was set:
+Python 3.12.14, NumPy 2.3.5, SciPy 1.17.1, near factored by MUMPS (block by SuperLU), one thread,
+restart 120, tolerance 1e-9 (1e-6 for the boost stage and the LM5145EVM):
 
-| Case | Branches | GMRES iterations, whole | scaled | Solve, whole (s) | scaled (s) | Ratio | Difference |
+| Case | Branches | GMRES iterations, whole | tapered | Solve, whole (s) | tapered (s) | Ratio | Difference |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| LM5145EVM-HD-20A copper 0.5 mm, 2 ports, 30 MHz | 31,729 | 1200 / 1200 (not converged) | 69 / 65 | 44.1 | 2.71 | — | — |
-| LM5145EVM-HD-20A copper 0.5 mm, 2 ports, 200 MHz | 37,045 | 1200 / 1200 (not converged) | 70 / 65 | 50.5 | 2.57 | — | — |
-| hot loop 0.4 mm, 30 MHz | 25,041 | 5078 | 60 | 104 | 1.42 | 0.01 | 7e-12 |
-| boost stage, 3 ports, 100 MHz | 67,451 | 857 / 892 / 895 | 47 / 50 / 52 | 84.8 | 4.79 | 0.06 | 8e-10 |
-| strip pair 0.2 mm, one filament, 30 MHz | 9,775 | 1087 | 40 | 4.87 | 0.278 | 0.06 | 9e-14 |
-| hot loop 0.2 mm, 30 MHz | 86,117 | 838 | 68 | 56.5 | 5.26 | 0.09 | 7e-12 |
-| LM5145EVM-HD-20A copper 0.25 mm, 2 ports, 30 MHz * | 99,372 | 738 / 711 | 60 / 57 | 61.4 | 5.92 | 0.10 | 3e-09 |
-| strip pair 0.2 mm, filaments, 30 MHz | 98,275 | 633 | 43 | 182 | 25.2 | 0.14 | 1e-12 |
-| hot loop 0.1 mm, 30 MHz | 314,558 | 941 | 132 | 260 | 38.2 | 0.15 | 2e-12 |
-| boost stage, 3 ports, 30 MHz | 64,709 | 239 / 221 / 228 | 46 / 48 / 62 | 20.9 | 4.81 | 0.23 | 2e-09 |
-| plane 0.25 mm, 30 MHz | 63,422 | 218 | 61 | 11.1 | 2.61 | 0.23 | 2e-12 |
-| strip pair 0.4 mm, filaments, 30 MHz | 23,144 | 178 | 25 | 7.59 | 2.48 | 0.33 | 5e-13 |
-| strip pair 0.4 mm, edge strands, 30 MHz | 9,604 | 133 | 26 | 1.49 | 0.519 | 0.35 | 1e-12 |
-| strip line, graded grid (pFFT), 30 MHz | 1,928 | 92 | 27 | 0.245 | 0.09 | 0.37 | 4e-13 |
-| strip pair 0.2 mm, edge strands, 10 MHz * | 30,429 | 133 | 38 | 4.14 | 1.77 | 0.43 | 1e-12 |
-| boost stage, 3 ports, 10 MHz * | 64,709 | 119 / 122 / 129 | 46 / 48 / 62 | 13 | 5.93 | 0.46 | 6e-10 |
-| LM5145EVM-HD-20A copper 0.5 mm, 2 ports, 1 MHz | 26,413 | 97 / 90 | 52 / 48 | 2.85 | 1.76 | 0.62 | 2e-08 |
-| hot loop 0.4 mm, 1 MHz | 22,149 | 69 | 49 | 2.03 | 1.4 | 0.69 | 5e-11 |
-| plane 0.1 mm, 8 MHz * | 398,734 | 125 | 93 | 39 | 30.8 | 0.79 | 2e-13 |
-| plane 0.15 mm, 5 MHz * | 176,956 | 81 | 87 | 9.36 | 9.73 | 1.04 | 2e-13 |
+| plane 0.5 mm, 30 MHz, block | 15,890 | 1200 (not converged) | 197 | 10.1 | 1.88 | — | — |
+| plane 0.25 mm, 30 MHz, block | 63,422 | 1200 (not converged) | 389 | 40 | 12.4 | — | — |
+| hot loop 0.4 mm, no strands, 30 MHz, block | 17,863 | 1200 (not converged) | 221 | 15.2 | 3.29 | — | — |
+| LM5145EVM-HD-20A copper 0.5 mm, 2 ports, 30 MHz | 31,729 | 1200 / 1200 (not converged) | 79 / 59 | 44.1 | 2.43 | — | — |
+| LM5145EVM-HD-20A copper 0.5 mm, 2 ports, 200 MHz | 37,045 | 1200 / 1200 (not converged) | 82 / 77 | 50.5 | 2.39 | — | — |
+| hot loop 0.4 mm, 30 MHz | 25,041 | 5078 | 51 | 106 | 1.36 | 0.01 | 2e-11 |
+| boost stage, 3 ports, 100 MHz | 67,451 | 857 / 892 / 895 | 49 / 49 / 51 | 80.7 | 3.61 | 0.04 | 8e-10 |
+| strip pair 0.2 mm, one filament, 30 MHz | 9,775 | 1087 | 53 | 5.05 | 0.337 | 0.07 | 1e-13 |
+| LM5145EVM-HD-20A copper 0.25 mm, 2 ports, 30 MHz | 99,372 | 738 / 711 | 69 / 69 | 61.4 | 5.69 | 0.09 | 2e-09 |
+| hot loop 0.2 mm, 30 MHz | 86,117 | 838 | 73 | 57.2 | 5.54 | 0.10 | 3e-12 |
+| hot loop 0.1 mm, 30 MHz | 314,558 | 941 | 117 | 260 | 34.4 | 0.13 | 1e-12 |
+| strip pair 0.2 mm, filaments, 30 MHz | 98,275 | 633 | 48 | 181 | 26.4 | 0.15 | 4e-13 |
+| boost stage, 3 ports, 30 MHz | 64,709 | 239 / 221 / 228 | 49 / 50 / 51 | 23.4 | 4.83 | 0.21 | 3e-09 |
+| strip pair 0.4 mm, edge strands, 30 MHz | 9,604 | 133 | 28 | 1.54 | 0.4 | 0.26 | 1e-12 |
+| strip pair 0.4 mm, filaments, 30 MHz | 23,144 | 178 | 28 | 7.61 | 2.52 | 0.33 | 8e-13 |
+| strip line, graded grid (pFFT), 30 MHz | 1,928 | 92 | 29 | 0.197 | 0.07 | 0.36 | 2e-13 |
+| plane 0.25 mm, 30 MHz | 63,422 | 218 | 72 | 10.2 | 4.33 | 0.42 | 4e-12 |
+| strip pair 0.2 mm, edge strands, 10 MHz | 30,429 | 133 | 44 | 5.52 | 2.42 | 0.44 | 7e-13 |
+| hot loop 0.4 mm, no strands, 1 MHz, block | 17,863 | 533 | 237 | 8.37 | 3.76 | 0.45 | 2e-09 |
+| boost stage, 3 ports, 10 MHz | 64,709 | 119 / 122 / 129 | 60 / 62 / 63 | 13 | 5.94 | 0.46 | 2e-10 |
+| LM5145EVM-HD-20A copper 0.5 mm, 2 ports, 1 MHz | 26,413 | 97 / 90 | 49 / 46 | 2.87 | 1.42 | 0.49 | 4e-08 |
+| hot loop 0.4 mm, 1 MHz | 22,149 | 69 | 50 | 2.06 | 1.17 | 0.57 | 4e-11 |
+| strip line, graded grid (pFFT), 1 MHz | 1,928 | 22 | 20 | 0.085 | 0.057 | 0.67 | 4e-12 |
+| strip pair 0.2 mm, edge strands, 1 MHz | 29,445 | 54 | 40 | 2.93 | 2.31 | 0.79 | 4e-12 |
+| hot loop 0.2 mm, 1 MHz | 79,713 | 59 | 56 | 6.7 | 5.68 | 0.85 | 2e-11 |
+| plane 0.1 mm, 8 MHz | 398,734 | 125 | 98 | 39.1 | 33.4 | 0.85 | 9e-13 |
+| boost stage, 3 ports, 1 MHz | 59,225 | 44 / 46 / 58 | 43 / 45 / 55 | 3.7 | 3.21 | 0.87 | 1e-09 |
+| plane 0.25 mm, 800 kHz, block | 63,422 | 441 | 407 | 11.3 | 10.6 | 0.93 | 2e-11 |
+| plane 0.15 mm, 5 MHz | 176,956 | 81 | 76 | 9.36 | 8.81 | 0.94 | 4e-13 |
+| plane 0.5 mm, 800 kHz | 15,890 | 43 | 46 | 0.392 | 0.405 | 1.03 | 1e-13 |
+| plane 0.2 mm, 800 kHz | 99,721 | 60 | 65 | 3.81 | 4.1 | 1.07 | 1e-13 |
+| plane 0.25 mm, 800 kHz | 63,422 | 46 | 60 | 1.96 | 2.34 | 1.20 | 2e-13 |
+| plane 0.1 mm, 800 kHz | 398,734 | 62 | 84 | 18.4 | 23 | 1.25 | 3e-13 |
+| hot loop 0.1 mm, 1 MHz | 301,074 | 70 | 79 | 19.5 | 24.6 | 1.26 | 7e-12 |
 
-The two LM5145EVM rows without a ratio were stopped at 1,200 iterations a port, so their scaled
-answers have none to be compared with. Peak memory was
-0.63 to 1.00 of the earlier. In the other 10 cases (planes at 800 kHz, near and
-block, and hot loops, strips and the boost stage at 1 MHz) the rule leaves the couplings whole:
-the same iterations, bits and, to 1.5 %, time.
+The 5 rows without a ratio were stopped at 1,200 iterations a solve with the couplings whole, so
+their tapered answers have none to be compared with. Peak memory was 0.58 to 1.04 of the
+earlier. Cases above 0.9x were measured again alone, five runs a side, and are judged
+by that: two at a time, solves of one matrix had differed by up to 1.27x.
 
-**Decision:** adopted. The criteria were set before the first comparison: converged
-in every case, answers within 1e-6, at most 1.10x the time and 1.05x the memory.
-The closest case is the 0.15 mm plane at 5 MHz, 1.04x
-(81 to 87 iterations).
+**Against the criteria**, set before the comparison (converged in every case, answers
+within 1e-6, at most 1.10x the time, 1.35x for the planes at 800 kHz, 1.05x the
+memory): 33 of 34 cases pass. The hot loop at 0.1 mm and 1 MHz does not, at 1.26x: its
+iterations go from 70 to 79, and MUMPS takes longer to factor this one matrix for as many entries
+(not explained; two others it factors no slower). Where the resistance is
+the larger part of a fine cell's impedance it covers the negative directions,
+and the whole couplings are the closer matrix: the near solves of the planes at 800 kHz take
+1.03 to 1.25x. The criteria as written are not met by that one case; whether the
+taper is taken all the same is open. (The block cases at 1 and 30 MHz were added after the
+others had been run, under the same criteria.)
 
-- Two at a time and three runs a side, solves of the same matrix differed by up to 1.27x in time and four cases
-  missed the time limit. Every case above 0.9x, passed or not, was then
-  measured alone, five runs a side; those runs are judged, and the first are kept
-  in the JSON.
-- **Scaled at every frequency: measured, not adopted.** It missed the time limit on
-  the 0.1 mm plane at 800 kHz (62 to 80 iterations; 1.55x in one run a side, two at a time), where `omega L` is a quarter
-  of `R`. The two cross between ratios of 1 and 2.
+Two fitted rules were measured first and **not adopted**: the couplings to the
+next cells times 0.6 at every frequency, and the same only where a cell's
+reactance is above twice its resistance. The second is no slower than 1.04x
+anywhere, but both of its numbers came from the cases at hand, and the hot loop
+with edge strands stayed indefinite (-0.10). A factor of 0.5 to 0.7 gave much the
+same iterations, which the taper's 1/2 agrees with. A line a case is in the JSON.
+
 - The LM5145EVM copper is not in this repository; `--problem` takes such a file.
-- Not measured: CUDA (the device's assembly follows the same rule and gives the host's
+- Not measured: CUDA (the device's assembly applies the same weights and gives the host's
   matrix bit for bit on NumPy/SciPy, but no device ran it) and oneMKL PARDISO (not installed here).
-- The iteration counts at tens of MHz elsewhere in this document predate the change.
+- The iteration counts elsewhere in this document predate the change.
 
 ### Hot-loop preconditioner experiments that did not pay
 

@@ -6,13 +6,12 @@ Versions before 0.7.0 were not tagged; see the Git history.
 
 ## Unreleased
 
-- **The sheet solve no longer stalls on wide copper at tens of MHz.** The near
-  preconditioner's inductance, cut one cell away, was not a definite matrix; its couplings
-  between cells are now scaled by 0.6 where a cell's reactance is above twice its
-  resistance. The LM5145EVM 0.1 mm hot loop at 30 MHz takes 132 GMRES iterations instead of 941
-  (38 s instead of 260 s, one thread, Ryzen 7 9700X, tolerance 1e-9).
-  Answers agree within the solver tolerance but not to the bit; where the rule does not apply (planes
-  at 800 kHz, for example) the bits are unchanged
+- **The sheet solve no longer stalls on wide copper at tens of MHz.** The `near` and `block`
+  preconditioners' inductance, cut one cell away, was not a definite matrix; its couplings are now
+  tapered with distance (1 within a cell, 1/2 to the next, 1/4 diagonally), which keeps it
+  definite. The LM5145EVM 0.1 mm hot loop at 30 MHz takes 117 GMRES iterations instead of 941
+  (34 s instead of 260 s, one thread, Ryzen 7 9700X, tolerance 1e-9). Fine cells at 1 MHz and
+  below can take up to 26 % longer. Answers agree within the solver tolerance, not to the bit
   (docs/SHEET_NEAR_COUPLING_RESULTS.json; not yet run on a CUDA device).
 
 ## 0.15.0
