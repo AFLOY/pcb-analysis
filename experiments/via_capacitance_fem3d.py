@@ -187,9 +187,9 @@ def solve_fem(name: str, barrels: bool, order: int, levels: int, unknowns: int, 
 
 # ---------------------------------------------------------------- the sheet model
 
-def solve_sheet(name: str, pitch_mm: float, extrapolate: bool) -> dict:
+def solve_sheet(name: str, pitch_mm: float, extrapolate: bool, walls: bool = True) -> dict:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from electrical.sheet_peec import BoardDielectric, SheetLayer, SheetMesh, SheetStackup, ViaBranch, capacitance_matrix
+    from electrical.sheet_peec import BoardDielectric, SheetLayer, SheetMesh, SheetStackup, ViaBarrel, ViaBranch, capacitance_matrix
     from electrical.sheet_peec.sheet_capacitance import conductor_labels
 
     case = cases()[name]
@@ -218,12 +218,15 @@ def solve_sheet(name: str, pitch_mm: float, extrapolate: bool) -> dict:
             cells = inside.reshape(count, samples, count, samples).mean(axis=(1, 3)) >= 0.5
             owner[names.index(layer)][cells] = index
             occupancy[names.index(layer)] |= cells
-    vias = []
+    vias, barrels = [], []
     for index, net in enumerate(nets):
         for vx, vy in [*case["vias"].get(net, ()), *case["joins"].get(net, ())]:
             row, col = (min(int((v + HALF) / pitch_mm), count - 1) for v in (vy, vx))
             on = [k for k in range(len(layers)) if owner[k, row, col] == index]
             vias += [ViaBranch(row, col, lower, upper, 1e-3) for upper, lower in zip(on, on[1:])]
+            if walls and (vx, vy) in case["vias"].get(net, ()):
+                barrels += [ViaBarrel(row, col, names[lower], names[upper], BARREL * 1e-3, (vx + HALF) * 1e-3, (vy + HALF) * 1e-3)
+                            for upper, lower in zip(on, on[1:])]
     stackup = SheetStackup(tuple(SheetLayer(layer, (z + t / 2) * 1e-3, t * 1e-3, 1.724e-8) for layer, z, t in layers))
     mesh = SheetMesh((count, count), pitch_mm * 1e-3, stackup, occupancy, vias=tuple(vias))
     pieces, labels = conductor_labels(mesh)
@@ -233,9 +236,9 @@ def solve_sheet(name: str, pitch_mm: float, extrapolate: bool) -> dict:
     if pieces != len(nets):
         raise SystemExit(f"{name}: {pieces} pieces of copper for {len(nets)} nets at {pitch_mm} mm")
     started = time.perf_counter()
-    result = capacitance_matrix(mesh, BoardDielectric(EPS, 0.0, bottom * 1e-3, top * 1e-3), extrapolate=extrapolate)
+    result = capacitance_matrix(mesh, BoardDielectric(EPS, 0.0, bottom * 1e-3, top * 1e-3), extrapolate=extrapolate, barrels=barrels)
     order = [next(k for k, net in of.items() if net == wanted) for wanted in nets]
-    return {"case": name, "pitch_mm": pitch_mm, "extrapolated": extrapolate, "nets": nets, "nodes": mesh.node_count,
+    return {"case": name, "pitch_mm": pitch_mm, "extrapolated": extrapolate, "barrels": walls, "nets": nets, "nodes": mesh.node_count,
             "c_f": result.c_f[np.ix_(order, order)].tolist(), "iterations": result.iterations,
             "seconds": round(time.perf_counter() - started, 2)}
 
