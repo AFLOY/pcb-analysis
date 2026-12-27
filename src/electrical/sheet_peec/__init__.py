@@ -8,7 +8,9 @@ path matches a dense assembly of the same operator.  The thickness of each
 sheet is cut into graded filaments for the skin effect, and
 ``current_field_contract`` is the serialised problem/result schema a router
 speaks; ``port_impedance_contract`` states routed copper's pads as ports.
-A CUDA path (``sheet_cuda``) mirrors the CPU solve.
+A CUDA path (``sheet_cuda``) mirrors the CPU solve.  ``sheet_capacitance`` is
+the electrostatic half, the capacitance between the conductors, and
+``port_capacitance_contract`` places it between the pads of the same problem.
 """
 
 from .current_field_contract import (
@@ -37,6 +39,12 @@ from .sheet_inductance import (
     build_kernel,
     mutual_partial_inductance,
     self_partial_inductance,
+)
+from .port_capacitance_contract import (
+    PORT_CAPACITANCE_RESULT_SCHEMA,
+    ConductorPads,
+    PortCapacitanceResult,
+    solve_port_capacitance_problem,
 )
 from .port_impedance_contract import (
     PORT_IMPEDANCE_PROBLEM_SCHEMA,
@@ -73,6 +81,10 @@ from .skin_filaments import skin_depth_m
 from .skin_screen import LayerSkin, classify_layer_thickness
 
 __all__ = [
+    "PORT_CAPACITANCE_RESULT_SCHEMA",
+    "ConductorPads",
+    "PortCapacitanceResult",
+    "solve_port_capacitance_problem",
     "PORT_IMPEDANCE_PROBLEM_SCHEMA",
     "PORT_IMPEDANCE_RESULT_SCHEMA",
     "PortImpedanceProblem",
