@@ -248,7 +248,8 @@ def test_several_conductors_and_a_floating_island() -> None:
     stackup, occupancy = _three_traces()
     mesh = SheetMesh(occupancy.shape[1:], PITCH, stackup, occupancy)
     slab = BoardDielectric.between_outer_copper(stackup, 4.3)
-    whole = capacitance_matrix(mesh, slab, keep_charge=True).named(("aggressor", "island", "victim", "plane"))
+    # the charges are first order in what the solve leaves, the matrix second
+    whole = capacitance_matrix(mesh, slab, keep_charge=True, tolerance=1e-12).named(("aggressor", "island", "victim", "plane"))
     assert np.all(np.diag(whole.c_f) > 0.0)
     assert np.all(whole.c_f[~np.eye(4, dtype=bool)] < 0.0)
     assert np.all(whole.c_f.sum(axis=1) > 0.0)                                              # some field lines end at infinity
@@ -337,8 +338,10 @@ def test_the_matrix_is_the_same_without_the_core() -> None:
     with backend.use_reference():
         reference = capacitance_matrix(mesh, slab, extrapolate=True)
     assert ours.iterations == reference.iterations
-    np.testing.assert_allclose(ours.c_f, reference.c_f, rtol=1e-9)
-    np.testing.assert_allclose(ours.loss_f, reference.loss_f, rtol=1e-8)
+    # the single-precision preconditioner turns the transforms' round-off into other charges, first order in the loss
+    for a, b, bound in ((ours.c_f, reference.c_f, 1e-10), (ours.loss_f, reference.loss_f, 1e-6)):
+        size = np.sqrt(np.diag(b))
+        assert (np.abs(a - b) <= bound * np.outer(size, size)).all()
 
 
 def _scattered(mesh: SheetMesh, columns: int) -> np.ndarray:

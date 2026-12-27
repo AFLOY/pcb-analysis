@@ -71,12 +71,19 @@ IMAGE_TOLERANCE = 1e-9
 # Right-hand sides solved as one block: what bounds the memory of a matrix over many pads.
 _BLOCK_COLUMNS = 64
 
+# Columns the operator takes at a time.  Their spectra and grids are held beside the block: 35 columns on
+# 8 x 192 x 256 cells peak at 684 MiB by fours, 764 by eights and 852 by twelves, in 2.10, 2.02 and 1.94 s.
+_APPLIED_COLUMNS = 4
+
 # A search direction the others already span to this (squared, of unit directions) is left out of a block.
 _DEPENDENT = 1e-13
 
 # Charge cells one thread takes at a time, whatever the budget, so that sums over them do not depend on it.
 # Of 1024 to 8192 the fastest over 35 columns (Ryzen 7 9700X, 1 MiB of L2 a core; the others 1 to 10 % slower).
 _STRETCH = 2048
+
+# And while it moves charges to and from the grid, a few columns of them.
+_MOVED = 8192
 
 # Rows of the spectra multiplied at a time, and by one thread.
 _MIX_ROWS = 16
@@ -378,6 +385,14 @@ class SheetPotentialOperator:
             )
         return self._natives[lossy]
 
+    def _release(self, *, lossy: bool) -> None:
+        """Give up one of the two kinds of spectra.  Only for an operator nothing else will apply."""
+        self._natives.pop(lossy, None)
+        if lossy:
+            self._loss_spectra = {}
+        else:
+            self._spectra = {}
+
     @property
     def kernel_bytes(self) -> int:
         if self._core is not None:
@@ -500,8 +515,8 @@ class SheetPotentialOperator:
         return sp.csr_matrix((values[entry], neighbours, indptr), shape=(count, count))
 
 
-def _stretches(count: int) -> list[slice]:
-    return [slice(start, min(start + _STRETCH, count)) for start in range(0, count, _STRETCH)]
+def _stretches(count: int, length: int = _STRETCH) -> list[slice]:
+    return [slice(start, min(start + length, count)) for start in range(0, count, length)]
 
 
 @dataclass(frozen=True)
@@ -706,118 +721,151 @@ def capacitance_matrix(
         raise ValueError("every distribution needs a name of its own")
     options = dict(tolerance=tolerance, max_iterations=max_iterations, node_conductor=labels)
     with ThreadPoolExecutor(thread_budget()) as pool:
-        result, places = _solved(mesh, dielectric, refinement, operator, potentials, names, None, pool, **options)
+        result = _solved(mesh, dielectric, refinement, operator, potentials, names, None, pool, **options)
         if extrapolate:
-            coarse = result
-            fine, _ = _solved(
-                mesh, dielectric, 2 * refinement, None, potentials, names, _halved(places, coarse.charge, mesh, refinement), pool, **options
-            )
+            start = _halved(result.charge, mesh, refinement)
+            coarse = replace(result, charge=None)
+            del result
+            fine = _solved(mesh, dielectric, 2 * refinement, None, potentials, names, start, pool, **options)
             result = SheetCapacitance(
                 names, 2.0 * fine.c_f - coarse.c_f, 2.0 * fine.loss_f - coarse.loss_f,
-                coarse.iterations + fine.iterations, max(coarse.residual, fine.residual), labels, fine.charge,
+                coarse.iterations + fine.iterations, max(coarse.residual, fine.residual), labels,
             )
     return result if keep_charge else replace(result, charge=None)
 
 
-def _halved(places: ChargeCells, charge: np.ndarray, mesh: SheetMesh, refinement: int) -> np.ndarray:
+def _halved(charge: np.ndarray, mesh: SheetMesh, refinement: int) -> np.ndarray:
     """The charges of cells cut in four, a quarter each, in the order ``ChargeCells.of_mesh`` gives them."""
+    places = ChargeCells.of_mesh(mesh, refinement)
     rows, cols = (n * refinement for n in mesh.shape)
     at = np.full((len(places.sheet_z_m), rows, cols), -1, dtype=np.int64)
     at[tuple(places.cells.T)] = np.arange(len(places.cells))
     sheet, row, col = ChargeCells.of_mesh(mesh, 2 * refinement).cells.T
-    return 0.25 * charge[at[sheet, row // 2, col // 2]]
+    finer = charge[at[sheet, row // 2, col // 2]]
+    finer *= 0.25
+    return finer
 
 
 def _solved(
     mesh: SheetMesh, dielectric: BoardDielectric, refinement: int, operator: SheetPotentialOperator | None,
     potentials: np.ndarray, names: tuple[str, ...], start: np.ndarray | None, pool: ThreadPoolExecutor,
     *, tolerance: float, max_iterations: int, node_conductor: np.ndarray,
-) -> tuple[SheetCapacitance, ChargeCells]:
-    """The matrix on one grid, with its charges, from ``start`` (the charges of a coarser one) or from none."""
+) -> SheetCapacitance:
+    """The matrix on one grid, with its charges, from ``start`` (written over) or from no charge."""
     places = ChargeCells.of_mesh(mesh, refinement)
     shape = (mesh.shape[0] * refinement, mesh.shape[1] * refinement)
+    own = operator is None
     if operator is None:
         operator = SheetPotentialOperator(shape, mesh.pitch_m / refinement, places.sheet_z_m, dielectric)
     elif operator.shape != shape or operator.sheet_z_m != places.sheet_z_m or operator.dielectric != dielectric:
         raise ValueError("the potential operator is not of this mesh and dielectric")
-    held = potentials[places.node]
     cells = _ChargeSolve(operator, places, pool)
-    lossy = dielectric.loss_tangent > 0.0
-    charge, rest, lost = np.empty_like(held), np.empty_like(held), np.empty_like(held) if lossy else None
+    count = potentials.shape[1]
+    charge = np.zeros((len(places.cells), count)) if start is None else start
+    rest = np.empty_like(charge)
     iterations = 0
-    for first in range(0, held.shape[1], _BLOCK_COLUMNS):
+    for first in range(0, count, _BLOCK_COLUMNS):
         part = slice(first, first + _BLOCK_COLUMNS)
-        charge[:, part], rest[:, part], steps, left = cells.solve(
-            held[:, part], None if start is None else start[:, part], tolerance, max_iterations
-        )
+        steps, left = cells.solve(potentials[:, part], charge[:, part], rest[:, part], start is not None, tolerance, max_iterations)
         iterations = max(iterations, steps)
         if left > tolerance:
-            worst = _relative(rest[:, part], held[:, part])
+            worst = cells.relative(rest[:, part], potentials[:, part])
             raise RuntimeError(f"the capacitance solve stopped at a residual of {worst:.1e} after {steps} iterations")
-        if lossy:
-            lost[:, part] = cells.apply(charge[:, part], lossy=True)
-    c = cells.gram(charge, held) + cells.gram(charge, rest)
-    loss = cells.gram(charge, lost) if lossy else np.zeros_like(c)
-    return SheetCapacitance(
-        names, 0.5 * (c + c.T), 0.5 * (loss + loss.T), iterations, _relative(rest, held), node_conductor, charge,
-    ), places
-
-
-def _relative(rest: np.ndarray, held: np.ndarray) -> float:
-    """The largest residual of a column over the norm of its right-hand side."""
-    size = np.linalg.norm(held, axis=0)
-    return float(np.divide(np.linalg.norm(rest, axis=0), size, out=np.zeros_like(size), where=size > 0.0).max())
+    c = cells.against(charge, potentials) + cells.gram(charge, rest)
+    residual = cells.relative(rest, potentials)
+    del rest
+    loss = np.zeros_like(c)
+    if dielectric.loss_tangent > 0.0:
+        cells.factor = cells.transposed = []                     # the iteration's own: the loss takes their place
+        if own:
+            operator._release(lossy=False)
+        for first in range(0, count, _APPLIED_COLUMNS):
+            part = slice(first, first + _APPLIED_COLUMNS)
+            loss[:, part] = cells.gram(charge, cells.apply(charge[:, part], lossy=True))
+    return SheetCapacitance(names, 0.5 * (c + c.T), 0.5 * (loss + loss.T), iterations, residual, node_conductor, charge)
 
 
 class _ChargeSolve:
-    """``P q = v`` over one set of charge cells, a column per right-hand side."""
+    """``P q = v`` over one set of charge cells, a column per distribution of the nodes' potentials."""
 
     def __init__(self, operator: SheetPotentialOperator, places: ChargeCells, pool: ThreadPoolExecutor) -> None:
-        self.operator, self.places, self.pool = operator, places, pool
+        self.operator, self.node, self.pool = operator, places.node, pool
         sheet, row, col = places.cells.T
         self.flat = (sheet * operator.shape[0] + row) * operator.shape[1] + col
         self.stretches = _stretches(len(self.flat))
+        self.moved = _stretches(len(self.flat), _MOVED)
+        # single precision, for half the memory to read; a factor on all of it changes no step and keeps it off the
+        # small end of the range
         factor = operator.near_factor(places.cells)
-        transposed = factor.T.tocsr()
+        factor = sp.csr_matrix(((factor.data / np.abs(factor.data).max()).astype(np.float32), factor.indices, factor.indptr), factor.shape)
         self.factor = [factor[part] for part in self.stretches]
-        self.transposed = [transposed[part] for part in self.stretches]
-        self.grid = np.zeros((0, len(operator), *operator.shape))
+        factor = factor.T.tocsr()
+        self.transposed = [factor[part] for part in self.stretches]
 
-    def fill(self, make: Any, columns: int) -> np.ndarray:
-        """``make(stretch)`` for every stretch of the cells, side by side, one under the other."""
-        return self.refill(np.empty((len(self.flat), columns)), make)
-
-    def refill(self, out: np.ndarray, make: Any) -> np.ndarray:
-        def one(index: int) -> None:
-            out[self.stretches[index]] = make(index)
+    def fill(self, out: np.ndarray, make: Any) -> np.ndarray:
+        """``out[stretch] = make(k)`` for the ``k``-th of every stretch of the cells, side by side."""
+        def one(k: int) -> None:
+            out[self.stretches[k]] = make(k)
 
         list(self.pool.map(one, range(len(self.stretches))))
         return out
 
+    def total(self, make: Any) -> np.ndarray:
+        """The sum of ``make(stretch)`` over the stretches, in their order."""
+        return sum(self.pool.map(make, self.stretches))
+
     def gram(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
-        """``a^T b``, summed over the stretches in their order."""
-        return sum(self.pool.map(lambda part: a[part].T @ b[part], self.stretches))
+        return self.total(lambda part: a[part].T @ b[part])
 
-    def apply(self, charge: np.ndarray, *, lossy: bool = False) -> np.ndarray:
-        columns = charge.shape[1]
-        if len(self.grid) < columns:
-            self.grid = np.zeros((columns, len(self.operator), *self.operator.shape))
-        grid = self.grid[:columns]                          # off the copper it stays zero
-        flat = grid.reshape(columns, -1)
+    def against(self, a: np.ndarray, potentials: np.ndarray) -> np.ndarray:
+        """``a^T v`` with the potentials the nodes hold their cells at."""
+        return self.total(lambda part: a[part].T @ potentials[self.node[part]])
 
-        def scatter(part: slice) -> None:
-            flat[:, self.flat[part]] = charge[part].T
+    def relative(self, rest: np.ndarray, potentials: np.ndarray) -> float:
+        """The largest residual of a column over the norm of its right-hand side."""
+        def squares(part: slice) -> np.ndarray:
+            held = potentials[self.node[part]]
+            return np.stack([np.einsum("ij,ij->j", rest[part], rest[part]), np.einsum("ij,ij->j", held, held)])
 
-        list(self.pool.map(scatter, self.stretches))
-        fields = [field.reshape(-1) for field in self.operator._fields(grid, lossy=lossy)]
-        return self.fill(lambda k: np.stack([field[self.flat[self.stretches[k]]] for field in fields], axis=1), columns)
+        left, whole = np.sqrt(self.total(squares))
+        return float(np.divide(left, whole, out=np.zeros_like(whole), where=whole > 0.0).max())
 
-    def precondition(self, residual: np.ndarray) -> np.ndarray:
-        half = self.fill(lambda k: self.factor[k] @ residual, residual.shape[1])
-        return self.fill(lambda k: self.transposed[k] @ half, residual.shape[1])
+    def apply(self, charge: np.ndarray, out: np.ndarray | None = None, *, lossy: bool = False) -> np.ndarray:
+        """The potentials of the cells, a few columns at a time."""
+        out = np.empty_like(charge) if out is None else out
+        grid = np.zeros((min(charge.shape[1], _APPLIED_COLUMNS), len(self.operator), *self.operator.shape))
+        flat = grid.reshape(len(grid), -1)                  # off the copper it stays zero
+        for first in range(0, charge.shape[1], _APPLIED_COLUMNS):
+            columns = slice(first, first + _APPLIED_COLUMNS)
+            count = charge[:1, columns].shape[1]
 
-    def solve(self, held: np.ndarray, start: np.ndarray | None, tolerance: float, max_iterations: int):
-        """Block conjugate gradients: ``(q, held - P q, iterations, what the matrix last moved by)``.
+            def scatter(part: slice) -> None:
+                at, some = self.flat[part], charge[part, columns]
+                for j in range(count):
+                    flat[j][at] = some[:, j]
+
+            list(self.pool.map(scatter, self.moved))
+            fields = [field.reshape(-1) for field in self.operator._fields(grid[:count], lossy=lossy)]
+
+            def gather(part: slice) -> None:
+                at, some = self.flat[part], out[part, columns]
+                for j in range(count):
+                    some[:, j] = fields[j][at]
+
+            list(self.pool.map(gather, self.moved))
+        return out
+
+    def precondition(self, residual: np.ndarray, out: np.ndarray) -> np.ndarray:
+        # the residual in single precision lies where the result will, until that is written
+        single = out.reshape(-1).view(np.float32)[: out.size].reshape(out.shape)
+        self.fill(single, lambda k: residual[self.stretches[k]])
+        half = self.fill(np.empty(out.shape, dtype=np.float32), lambda k: self.factor[k] @ single)
+        return self.fill(out, lambda k: self.transposed[k] @ half)
+
+    def solve(
+        self, potentials: np.ndarray, q: np.ndarray, r: np.ndarray, started: bool, tolerance: float, max_iterations: int
+    ) -> tuple[int, float]:
+        """Block conjugate gradients on ``q`` in place, ``r`` left as ``v - P q``: ``(iterations, what the matrix may still move)``.
 
         Every column takes its step in the space all of them have searched
         (O'Leary 1980), so the distributions of many pads over the same
@@ -828,41 +876,45 @@ class _ChargeSolve:
         A step adds ``S^T H^-1 S`` to ``v^T q``, the matrix sought; what is
         still to come is bounded by continuing the last two steps as a
         geometric series, and the solve ends once no entry has more than
-        ``tolerance`` of ``sqrt(C_ii C_jj)`` left.
+        ``tolerance`` of ``sqrt(C_ii C_jj)`` left.  ``q`` is a start with
+        ``started`` and zero without.
         """
-        columns, at = held.shape[1], self.stretches
-        if start is None:
-            q, r = np.zeros_like(held), held.copy()
-            level = np.zeros(columns)
+        columns, at = q.shape[1], self.stretches
+        image, z, directions = (np.empty(q.shape) for _ in range(3))
+        level = np.zeros(columns)
+        if started:
+            self.apply(q, image)
+            self.fill(r, lambda k: potentials[self.node[at[k]]] - image[at[k]])
+            level = np.diag(self.against(q, potentials) + self.gram(q, r)).copy()
         else:
-            image = self.apply(start)
-            q, r = start.copy(), self.fill(lambda k: held[at[k]] - image[at[k]], columns)
-            level = np.diag(self.gram(q, held) + self.gram(q, r)).copy()
-        directions = np.zeros((len(held), 0))
-        image, inverse = directions, np.zeros((0, 0))
+            self.fill(r, lambda k: potentials[self.node[at[k]]])
+        kept, inverse = 0, np.zeros((0, 0))
         moved = left = math.inf
         for iteration in range(1, max_iterations + 1):
-            z = self.precondition(r)
-            if directions.shape[1]:
-                back = inverse @ self.gram(image, z)
-                self.refill(z, lambda k: z[at[k]] - directions[at[k]] @ back)
+            self.precondition(r, z)
+            if kept:
+                back = inverse @ self.gram(image[:, :kept], z)
+                self.fill(z, lambda k: z[at[k]] - directions[at[k], :kept] @ back)
             overlap = self.gram(z, z)
             size = np.sqrt(np.diag(overlap))
             unit = np.divide(1.0, size, out=np.zeros(columns), where=size > 0.0)
             weight, turn = np.linalg.eigh(overlap * np.outer(unit, unit))
-            kept = weight > _DEPENDENT * max(float(weight[-1]), 0.0)
-            if not kept.any():
-                return q, r, iteration - 1, 0.0             # nothing is left to search for
-            basis = (unit[:, None] * turn[:, kept]) / np.sqrt(weight[kept])
-            directions = self.fill(lambda k: z[at[k]] @ basis, basis.shape[1])
-            image = self.apply(directions)
-            energy = self.gram(directions, image)
+            keep = weight > _DEPENDENT * max(float(weight[-1]), 0.0)
+            if not keep.any():
+                return iteration - 1, 0.0                       # nothing is left to search for
+            basis = (unit[:, None] * turn[:, keep]) / np.sqrt(weight[keep])
+            kept = basis.shape[1]
+            self.fill(z[:, :kept], lambda k: z[at[k]] @ basis)
+            directions, z = z, directions
+            towards, pulled = directions[:, :kept], image[:, :kept]
+            self.apply(towards, pulled)
+            energy = self.gram(towards, pulled)
             inverse = np.linalg.inv(0.5 * (energy + energy.T))
             inverse = 0.5 * (inverse + inverse.T)
-            slope = self.gram(directions, r)
+            slope = self.gram(towards, r)
             step = inverse @ slope
-            self.refill(q, lambda k: q[at[k]] + directions[at[k]] @ step)
-            self.refill(r, lambda k: r[at[k]] - image[at[k]] @ step)
+            self.fill(q, lambda k: q[at[k]] + towards[at[k]] @ step)
+            self.fill(r, lambda k: r[at[k]] - pulled[at[k]] @ step)
             gain = slope.T @ step
             level += np.diag(gain)
             scale = np.sqrt(np.where(level > 0.0, level, 1.0))
@@ -870,8 +922,8 @@ class _ChargeSolve:
             ratio = moved / before
             left = moved * max(1.0, ratio / (1.0 - ratio)) if ratio < 1.0 else math.inf
             if left <= tolerance:
-                return q, r, iteration, left
-        return q, r, max_iterations, left
+                return iteration, left
+        return max_iterations, left
 
 
 __all__ = [
