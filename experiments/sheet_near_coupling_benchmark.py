@@ -330,6 +330,26 @@ def spectrum(name, limit, folder):
     return {"case": name, "whole": lowest[0], "tapered": lowest[1]}
 
 
+def _device_steps(row):
+    """A device row with iterations for the cycles its single-excitation path counts.
+
+    CuPy's GMRES does not stop within a cycle, and the cycles grow 10, 20, 40, 80, 120, 120, ...: 3 are 70 iterations, 4 are 150.
+    The lockstep path of several excitations stops where it converges and counts iterations itself.
+    """
+    for side in (row["before"], row["after"], *(row.get("first_measurement", {}).get(k, {}) for k in ("before", "after"))):
+        if "iterations" in side and "lockstep" not in side["preconditioner_factorization_backend"]:
+            side["restart_cycles"] = side["iterations"]
+            side["iterations"] = [sum(min(RESTART, 10 * 2**k) for k in range(cycles)) for cycles in side["restart_cycles"]]
+    return row
+
+
+def _merged(parts, second):
+    """The rows of the part files, those measured again (``second``) by that, with the first kept beside it."""
+    rows = [row for part in parts for row in part["cases"]]
+    again = {row["case"]: row for row in json.loads(Path(second).read_text())["cases"]} if second else {}
+    return [dict(again[r["case"]], first_measurement=r) if r["case"] in again else r for r in rows]
+
+
 def _superseded(record):
     """The two fitted rules measured before the taper, a line a case."""
     def lines(cases):
@@ -390,6 +410,7 @@ def main():
     parser.add_argument("--superseded", help="with --merge: the record of the fitted rules this one replaced")
     parser.add_argument("--backend", choices=("cpu", "cuda"), default="cpu", help="cuda: solve on the device, one case at a time")
     parser.add_argument("--cuda", nargs="+", help="with --merge: the part files of --backend cuda")
+    parser.add_argument("--cuda-second", help="with --cuda: the file --backend cuda --remeasure wrote")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
@@ -403,9 +424,7 @@ def main():
     jobs_at_once = 1 if args.backend == "cuda" else args.jobs
     if args.merge:
         parts = [json.loads(Path(p).read_text()) for p in sorted(args.merge)]
-        rows = [row for part in parts for row in part["cases"]]
-        second = {row["case"]: row for row in json.loads(Path(args.second).read_text())["cases"]} if args.second else {}
-        rows = [dict(second[r["case"]], first_measurement=r) if r["case"] in second else r for r in rows]
+        rows = _merged(parts, args.second)
         report = {
             "benchmark": "sheet PEEC near preconditioner: couplings to the next cells whole (before) against tapered",
             "measured_utc": max(p["measured_utc"] for p in parts), "environment": parts[0]["environment"],
@@ -414,7 +433,7 @@ def main():
             "decision": {"adopted": bool(rows) and all(r["passes"] or r["case"] in args.accept for r in rows), "criteria": CRITERIA,
                          "accepted_outside_the_criteria_by_the_owner": args.accept,
                          "measurement": (f"two cases at a time; those with a wall ratio above {CLOSE:g} again alone, {REPEATS} runs a "
-                                         "side, and judged by that (first_measurement keeps the other)") if second else "one pass",
+                                         "side, and judged by that (first_measurement keeps the other)") if args.second else "one pass",
                          "failed_cases": [r["case"] for r in rows if not r["passes"]],
                          "not_measured": "CUDA (no device on this host)"},
         }
@@ -423,11 +442,12 @@ def main():
             report["onemkl_pardiso"] = {k: other[k] for k in ("measured_utc", "environment", "cases", "decision")}
         if args.cuda:
             runs = [json.loads(Path(p).read_text()) for p in sorted(args.cuda)]
-            solved = [row for part in runs for row in part["cases"]]
+            solved = [_device_steps(row) for row in _merged(runs, args.cuda_second)]
             failed = [r["case"] for r in solved if not r["passes"]]
             report["cuda"] = {
                 "measured_utc": max(p["measured_utc"] for p in runs), "environment": runs[0]["environment"], "cases": solved,
-                "decision": {"adopted": bool(solved) and all(c in args.accept for c in failed), "failed_cases": failed,
+                "decision": {"within_the_criteria": not failed, "failed_cases": failed,
+                             "failed_cases_not_accepted_by_the_owner": [c for c in failed if c not in args.accept],
                              "criteria": "the same, the memory being the device's in use at its peak"},
             }
             report["decision"]["not_measured"] = "block on CUDA (the device path has no block preconditioner)"

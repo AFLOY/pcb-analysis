@@ -755,6 +755,28 @@ higher than MUMPS's, and some move from run to run. A selection; the rest is in 
 | plane 0.1 mm, 800 kHz | 95 | 107 | 14.7 | 16.6 | 1.13 |
 | plane 0.2 mm, 800 kHz | 85 | 111 | 2.77 | 3.42 | 1.23 |
 
+**On CUDA** (Tesla T4, CuPy 14.0.1, cuDSS) the 25 `near` cases all converge, 2 of which did not
+in ten cycles with the couplings whole. Answers agree to 6e-09 and times are
+within the criteria throughout; the near matrix assembled on the device is the host's bit for bit. 23 are within all
+the criteria, the memory being the device's in use at its peak. The two outside are so by memory:
+
+- the plane at 0.2 mm and 800 kHz takes 528 MB instead of 344. With one excitation CuPy's GMRES does not stop within
+  a cycle, and the cycles grow 10, 20, 40, 80: a solve that needs a little more than 70
+  iterations runs 150 and keeps the longer basis;
+- the boost stage at 1 MHz takes 1720 MB instead of 1618, for 56 iterations instead of 55 (not explained).
+
+| Case | GMRES iterations, whole | tapered | Solve, whole (s) | tapered (s) | Ratio | Device memory |
+|---|---:|---:|---:|---:|---:|---:|
+| hot loop 0.4 mm, 30 MHz | 5070 | 70 | 33.2 | 1.07 | 0.03 | 0.48 |
+| strip pair 0.2 mm, one filament, 30 MHz | 870 (not converged) | 70 | 3.98 | 0.614 | — | — |
+| boost stage, 3 ports, 100 MHz | 870 / 870 / 870 (not converged) | 61 / 61 / 61 | 29.3 | 2.81 | — | — |
+| hot loop 0.1 mm, 30 MHz | 990 | 150 | 65.7 | 17.1 | 0.26 | 0.69 |
+| boost stage, 3 ports, 30 MHz | 250 / 256 / 270 | 61 / 61 / 61 | 9.16 | 2.69 | 0.29 | 0.17 |
+| hot loop 0.1 mm, 1 MHz | 150 | 150 | 16.1 | 16.2 | 1.01 | 1.00 |
+| plane 0.1 mm, 800 kHz | 150 | 150 | 13.3 | 13.1 | 0.99 | 1.00 |
+| boost stage, 3 ports, 1 MHz | 55 / 55 / 55 | 56 / 56 / 56 | 2.5 | 2.35 | 0.94 | 1.06 |
+| plane 0.2 mm, 800 kHz | 70 | 150 | 2.07 | 2.78 | 1.34 | 1.53 |
+
 Two fitted rules were measured first and **not adopted**: the couplings to the
 next cells times 0.6 at every frequency, and the same only where a cell's
 reactance is above twice its resistance. The second is no slower than 1.04x
@@ -763,8 +785,6 @@ with edge strands stayed indefinite (-0.10). A factor of 0.5 to 0.7 gave much th
 same iterations, which the taper's 1/2 agrees with. A line a case is in the JSON.
 
 - The LM5145EVM copper is not in this repository; `--problem` takes such a file.
-- Not measured: CUDA (the device's assembly applies the same weights and gives the host's
-  matrix bit for bit on NumPy/SciPy, but no device ran it).
 - The iteration counts elsewhere in this document predate the change.
 
 ### Hot-loop preconditioner experiments that did not pay
