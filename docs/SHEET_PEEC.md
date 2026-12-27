@@ -1736,6 +1736,58 @@ another field solve.  It agrees with a direct solve of the same terminal
 currents within 1e-7 of the largest branch current at the 1e-10 solve
 tolerance.  The kept solves cost one node and one branch vector per port.
 
+### What the device's iteration spends (adopted, `SHEET_CUDA_BANDWIDTH_RESULTS.json`)
+
+**Decision:** adopted, 2026-12-27. No case is slower, the restart cycles are
+the same, and R, L and Z agree far within the solver tolerance.
+
+The kernel that mixes the layer pairs was once the whole iteration: with a
+foil cut into tens of filaments its first form reached about half a GB200's
+memory bandwidth, and `020b7d6` rewrote it. With two face sheets a foil it is
+2 % of the iteration, and the time went to four other places:
+
+- **The host.** `SheetMesh.vertical_levels` walked every via branch in Python
+  in each product, 22 ms at 0.1 mm, with the device idle. It is read once.
+- **Short rows.** cuSPARSE spends on every call what balancing long rows would
+  need. The strands' grid maps, the incidence and the face sheets' coupling
+  hold a few entries a row and take a kernel of one thread a row
+  (`short_row_product`). The strands' precorrection has long rows and keeps
+  cuSPARSE.
+- **Transform lengths.** Twice the cells can hold large primes (215 x 477 made
+  430 x 954). The device takes the next even length of factors 2, 3, 5 and 7
+  (`cufft_length`); the host's operator is as it was.
+- **The basis of the lockstep solve.** A batched product of a part of it copied
+  that part first. One `gemv` pair an excitation reads it where it lies.
+
+EVM-2L hot loop, A100-SXM4-40GB, CuPy 14.0.1, cuDSS; the better of two runs
+(filaments: one run):
+
+| Cells | Thickness | Frequency | Iteration before | after | | Whole solve before | after |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 0.4 mm | faces | 1 MHz | 0.82 s | 0.82 s | 1.0x | 7.9 s | 7.9 s |
+| 0.4 mm | faces | 30 MHz | 0.66 s | 0.43 s | 1.5x | 7.4 s | 6.9 s |
+| 0.2 mm | faces | 1 MHz | 1.36 s | 0.96 s | 1.4x | 14.9 s | 14.1 s |
+| 0.2 mm | faces | 30 MHz | 1.27 s | 0.67 s | 1.9x | 14.4 s | 13.2 s |
+| 0.1 mm | faces | 1 MHz | 4.06 s | 1.87 s | 2.2x | 40.9 s | 37.0 s |
+| 0.1 mm | faces | 30 MHz | 7.78 s | 3.00 s | 2.6x | 43.8 s | 37.3 s |
+| 0.2 mm | filaments | 30 MHz | 11.63 s | 3.25 s | 3.6x | 108.1 s | 97.2 s |
+
+R and L differ by 3e-11 at most. Thirty ports of the four-layer boost stage in
+lockstep take 2.46 s instead of 3.09 s at 1 MHz and 3.03 s instead of 4.31 s at
+30 MHz, their Z within 2e-13, and the device memory in use peaks at 10.5 GB
+instead of 39.9 GB.
+
+What is left at 0.1 mm and 30 MHz (3.7 s with the parts timed): 54 % is
+cuDSS's triangular solves, 16 % the transforms, 9 % the Krylov vectors. The rest of the
+whole solve is the mesh, the operator's tables and the near matrix, before the
+first iteration.
+
+The layer-pair kernel against the device's STREAM triad (1374 GB/s), one
+million frequencies: 84 to 95 % up to five layers, 72 to 82 % from 8 to 14,
+and 57 to 58 % for 18 and 29 layers with eight vectors.
+
+Not measured: a GB200, neither the rewritten layer-pair kernel nor these changes.
+
 ### Routed copper as a port problem (`port_impedance_contract`)
 
 `port-impedance-problem/v1` states routed copper (traces, vias, pads, zones)
