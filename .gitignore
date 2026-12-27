@@ -57,3 +57,4 @@ experiments/fixtures/*
 !experiments/sheet_operator_batching_benchmark.py
 !experiments/sheet_capacitance_acceptance.py
 !experiments/sheet_capacitance_evm.py
+!experiments/via_capacitance_fem3d.py

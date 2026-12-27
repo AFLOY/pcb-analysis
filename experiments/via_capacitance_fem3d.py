@@ -1,0 +1,270 @@
+"""The capacitance around vias: ``sheet_capacitance`` against a 3D electrostatic finite-element solve.
+
+The sheet model puts charge on the foils' faces; a via's barrel joins them and carries none.  Four pieces of
+board (:func:`cases`), each solved three ways:
+
+- the FEM with the barrels: the reference;
+- the FEM without them, every net still at one potential: what the sheet model states.  The difference of the two
+  is what it leaves out;
+- the sheet model, at several cells: its difference to the second is the grid's.
+
+Compared are the branches between the nets of a board without net charge (``SheetCapacitance.isolated``).
+
+FEM: ``-div(eps grad u) = 0`` outside the copper, one solve per net, H1 of order ``--order`` on a mesh refined where
+the flux's recovery error is large; the energy bounds the capacitance from above and falls with every level.  Needs
+NGSolve (not a dependency of this package); the sheet half needs this package.  Run them with an interpreter each:
+
+    <python with ngsolve> experiments/via_capacitance_fem3d.py --part fem --case antipad --out benchmark-results/via_c_fem_antipad.json
+    .venv/bin/python experiments/via_capacitance_fem3d.py --part sheet --out benchmark-results/via_c_sheet.json
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import platform
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+
+EPS0 = 8.8541878128e-12
+EPS = 4.3
+HALF = 3.0                              # the board is 6 x 6 mm; all lengths here in mm
+PAD, BARREL, ANTIPAD, TRACE = 0.3, 0.15, 0.5, 0.3
+STACKS = {                              # (layer, lower face, thickness), the slab between the outer foils' inner faces
+    "four": ((("F", 1.57, 0.035), ("In1", 1.335, 0.035), ("In2", 0.2, 0.035), ("B", -0.035, 0.035)), (0.0, 1.57)),
+    "two": ((("F", 1.41224, 0.07112), ("B", -0.07112, 0.07112)), (0.0, 1.41224)),
+}
+
+
+def box(x0, y0, x1, y1):
+    return ("box", x0, y0, x1, y1)
+
+
+def disc(x, y, r):
+    return ("disc", x, y, r)
+
+
+def cases() -> dict[str, dict]:
+    """``copper[net][layer] = (added, cut)`` in primitives, and ``vias[net]``: barrels through the whole board."""
+    whole = box(-HALF, -HALF, HALF, HALF)
+    plane = lambda *holes: ([whole], [disc(x, y, ANTIPAD) for x, y in holes])  # noqa: E731
+    here = [(0.0, 0.0)]
+    pads = lambda at: ([disc(x, y, PAD) for x, y in at], [])  # noqa: E731
+    out = {}
+    # a pad on each outer layer, the barrel through two planes
+    out["antipad"] = dict(stack="four", vias={"S": here}, copper={
+        "S": {"F": pads(here), "B": pads(here)}, "GND": {"In1": plane(*here), "In2": plane(*here)}}, joins={"GND": [(2.5, 2.5)]})
+    # a trace changing sides through two planes
+    half = TRACE / 2
+    out["layer_change"] = dict(stack="four", vias={"S": here}, copper={
+        "S": {"F": ([disc(0, 0, PAD), box(-HALF, -half, 0, half)], []), "B": ([disc(0, 0, PAD), box(0, -half, HALF, half)], [])},
+        "GND": {"In1": plane(*here), "In2": plane(*here)}}, joins={"GND": [(2.5, 2.5)]})
+    # two nets' vias 1 mm apart in a stitched ground pour, two layers
+    a, b, stitches = (-0.5, 0.0), (0.5, 0.0), [(x, y) for x in (-2.5, 2.5) for y in (-2.5, 2.5)]
+    pour = lambda *cuts: ([whole], [disc(*a, ANTIPAD), disc(*b, ANTIPAD), *cuts])  # noqa: E731
+    gap = half + 0.2
+    out["neighbours"] = dict(stack="two", vias={"SW": [a], "SENSE": [b], "GND": stitches}, copper={
+        "SW": {"F": ([disc(*a, PAD), box(-HALF, -half, a[0], half)], []), "B": pads([a])},
+        "SENSE": {"F": pads([b]), "B": ([disc(*b, PAD), box(b[0], -half, HALF, half)], [])},
+        "GND": {"F": pour(box(-HALF, -gap, a[0], gap)), "B": pour(box(b[0], -gap, HALF, gap))}}, joins={})
+    # a supply pour on two layers over ground on the other two, joined by a 3 x 2 array
+    supply = [(x, y) for x in (-1.2, 0.0, 1.2) for y in (-0.6, 0.6)]
+    ground = [(-2.4, 2.4), (2.4, -2.4)]
+    out["supply_array"] = dict(stack="four", vias={"VIN": supply, "GND": ground}, copper={
+        "VIN": {"F": plane(*ground), "In2": plane(*ground)},
+        "GND": {"In1": plane(*supply), "B": plane(*supply)}}, joins={})
+    # the ends of a through barrel carry a pad on the layers its net has no copper on
+    for case in out.values():
+        for net, at in case["vias"].items():
+            for layer in ("F", "B"):
+                if layer not in case["copper"][net]:
+                    case["copper"][net][layer] = pads(at)
+    return out
+
+
+# ---------------------------------------------------------------- finite elements
+
+def solve_fem(name: str, barrels: bool, order: int, levels: int, unknowns: int, far_mm: float) -> dict:
+    import ngsolve as ng
+    from netgen.occ import Box, Cylinder, Glue, OCCGeometry, Pnt, X, Y, Z
+
+    case = cases()[name]
+    layers, (bottom, top) = STACKS[case["stack"]]
+    heights = {layer: (low, thick) for layer, low, thick in layers}
+    low, high = min(z for _, z, _ in layers), max(z + t for _, z, t in layers)
+
+    def solid(prim, z, t):
+        if prim[0] == "box":
+            return Box(Pnt(prim[1], prim[2], z), Pnt(prim[3], prim[4], z + t))
+        return Cylinder(Pnt(prim[1], prim[2], z), Z, r=prim[3], h=t)
+
+    copper = {}
+    for net, by_layer in case["copper"].items():
+        parts = []
+        for layer, (added, cut) in by_layer.items():
+            z, t = heights[layer]
+            shape = solid(added[0], z, t)
+            for prim in added[1:]:
+                shape = shape + solid(prim, z, t)
+            for prim in cut:
+                shape = shape - solid(prim, z, t)
+            parts.append(shape)
+        if barrels:
+            parts += [Cylinder(Pnt(x, y, low), Z, r=BARREL, h=high - low) for x, y in case["vias"].get(net, ())]
+        whole = parts[0]
+        for part in parts[1:]:
+            whole = whole + part
+        whole.faces.name = net
+        copper[net] = whole
+    space = Box(Pnt(-far_mm, -far_mm, -far_mm), Pnt(far_mm, far_mm, far_mm))
+    space.faces.name = "far"
+    # the laminate ends with the copper of a board this size; the sheet model's slab has no end
+    slab = Box(Pnt(-far_mm, -far_mm, bottom), Pnt(far_mm, far_mm, top))
+    air = space - slab
+    for side in (X, Y):                 # its sides alone: its faces are where the outer foils lie
+        slab.faces.Min(side).name = slab.faces.Max(side).name = "far"
+    for shape in copper.values():
+        slab, air = slab - shape, air - shape
+    slab.mat("slab")
+    air.mat("air")
+    started = time.perf_counter()
+    mesh = ng.Mesh(OCCGeometry(Glue([slab, air])).GenerateMesh(maxh=far_mm / 4, grading=0.35))
+    mesh.Curve(order)
+    eps = mesh.MaterialCF({"slab": EPS, "air": 1.0})
+    nets, rows = list(copper), []
+    with ng.TaskManager():
+        for level in range(levels):
+            space_h1 = ng.H1(mesh, order=order, dirichlet="|".join([*nets, "far"]))
+            u, v = space_h1.TnT()
+            form = ng.BilinearForm(eps * ng.grad(u) * ng.grad(v) * ng.dx, symmetric=True, condense=False)
+            smoother = ng.Preconditioner(form, "bddc")
+            form.Assemble()
+            fields = []
+            for net in nets:
+                field = ng.GridFunction(space_h1)
+                field.Set(mesh.BoundaryCF({net: 1.0}, default=0.0), definedon=mesh.Boundaries("|".join([*nets, "far"])))
+                rest = field.vec.CreateVector()
+                rest.data = -form.mat * field.vec
+                solve = ng.solvers.CGSolver(form.mat, smoother.mat, tol=1e-9, maxiter=400)
+                field.vec.data += solve * rest
+                fields.append(field)
+            matrix = np.zeros((len(nets), len(nets)))
+            image = fields[0].vec.CreateVector()
+            for j, field in enumerate(fields):
+                image.data = form.mat * field.vec
+                for i, other in enumerate(fields):
+                    matrix[i, j] = ng.InnerProduct(other.vec, image) * EPS0 * 1e-3
+            rows.append({"unknowns": space_h1.ndof, "elements": mesh.ne, "c_f": (0.5 * (matrix + matrix.T)).tolist(),
+                         "seconds": round(time.perf_counter() - started, 1)})
+            print(name, "barrels" if barrels else "foils only", json.dumps(rows[-1]), flush=True)
+            if level + 1 == levels or space_h1.ndof > unknowns:
+                break
+            error = np.zeros(mesh.ne)
+            recovered = ng.HDiv(mesh, order=order - 1)
+            for own, field in enumerate(fields):
+                flux = ng.GridFunction(recovered)
+                flux.Set(eps * ng.grad(field))
+                local = ng.Integrate(1 / eps * ng.InnerProduct(flux - eps * ng.grad(field), flux - eps * ng.grad(field)),
+                                     mesh, ng.VOL, element_wise=True)
+                error += np.asarray(local.NumPy()) / matrix[own, own]
+            worst = np.argsort(error)[::-1]     # the fewest elements that hold half of the squared error
+            marked = np.zeros(mesh.ne, dtype=bool)
+            marked[worst[: 1 + int(np.searchsorted(np.cumsum(error[worst]), 0.5 * error.sum()))]] = True
+            mesh.ngmesh.Elements3D().NumPy()["refine"] = marked
+            mesh.Refine()
+            mesh.Curve(order)
+    return {"case": name, "barrels": barrels, "nets": nets, "order": order, "far_mm": far_mm, "levels": rows}
+
+
+# ---------------------------------------------------------------- the sheet model
+
+def solve_sheet(name: str, pitch_mm: float, extrapolate: bool) -> dict:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from electrical.sheet_peec import BoardDielectric, SheetLayer, SheetMesh, SheetStackup, ViaBranch, capacitance_matrix
+    from electrical.sheet_peec.sheet_capacitance import conductor_labels
+
+    case = cases()[name]
+    layers, (bottom, top) = STACKS[case["stack"]]
+    count = int(round(2 * HALF / pitch_mm))
+    samples = 8
+    at = -HALF + (np.arange(count * samples) + 0.5) * pitch_mm / samples
+    x, y = np.meshgrid(at, at)
+
+    def covered(prims) -> np.ndarray:
+        inside = np.zeros(x.shape, dtype=bool)
+        for prim in prims:
+            if prim[0] == "box":
+                inside |= (x > prim[1]) & (x < prim[3]) & (y > prim[2]) & (y < prim[4])
+            else:
+                inside |= (x - prim[1]) ** 2 + (y - prim[2]) ** 2 < prim[3] ** 2
+        return inside
+
+    names = [layer for layer, _, _ in layers]
+    occupancy = np.zeros((len(layers), count, count), dtype=bool)
+    owner = np.full(occupancy.shape, -1)
+    nets = list(case["copper"])
+    for index, net in enumerate(nets):
+        for layer, (added, cut) in case["copper"][net].items():
+            inside = covered(added) & ~covered(cut) if cut else covered(added)
+            cells = inside.reshape(count, samples, count, samples).mean(axis=(1, 3)) >= 0.5
+            owner[names.index(layer)][cells] = index
+            occupancy[names.index(layer)] |= cells
+    vias = []
+    for index, net in enumerate(nets):
+        for vx, vy in [*case["vias"].get(net, ()), *case["joins"].get(net, ())]:
+            row, col = (min(int((v + HALF) / pitch_mm), count - 1) for v in (vy, vx))
+            on = [k for k in range(len(layers)) if owner[k, row, col] == index]
+            vias += [ViaBranch(row, col, lower, upper, 1e-3) for upper, lower in zip(on, on[1:])]
+    stackup = SheetStackup(tuple(SheetLayer(layer, (z + t / 2) * 1e-3, t * 1e-3, 1.724e-8) for layer, z, t in layers))
+    mesh = SheetMesh((count, count), pitch_mm * 1e-3, stackup, occupancy, vias=tuple(vias))
+    pieces, labels = conductor_labels(mesh)
+    of = {}
+    for node, k in mesh.node_index.items():
+        of.setdefault(int(labels[k]), nets[owner[node]])
+    if pieces != len(nets):
+        raise SystemExit(f"{name}: {pieces} pieces of copper for {len(nets)} nets at {pitch_mm} mm")
+    started = time.perf_counter()
+    result = capacitance_matrix(mesh, BoardDielectric(EPS, 0.0, bottom * 1e-3, top * 1e-3), extrapolate=extrapolate)
+    order = [next(k for k, net in of.items() if net == wanted) for wanted in nets]
+    return {"case": name, "pitch_mm": pitch_mm, "extrapolated": extrapolate, "nets": nets, "nodes": mesh.node_count,
+            "c_f": result.c_f[np.ix_(order, order)].tolist(), "iterations": result.iterations,
+            "seconds": round(time.perf_counter() - started, 2)}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--part", choices=("fem", "sheet"), required=True)
+    parser.add_argument("--case", choices=tuple(cases()), nargs="+", default=list(cases()))
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--order", type=int, default=2)
+    parser.add_argument("--levels", type=int, default=12)
+    parser.add_argument("--unknowns", type=int, default=600_000, help="stop refining beyond this many")
+    parser.add_argument("--far-mm", type=float, default=25.0)
+    parser.add_argument("--threads", type=int, default=2, help="of the finite-element solve")
+    parser.add_argument("--foils-only", type=int, choices=(0, 1), help="one of the two finite-element solves alone")
+    parser.add_argument("--pitch-mm", type=float, nargs="+", default=[0.2, 0.1, 0.05])
+    args = parser.parse_args()
+    if args.part == "fem":
+        import ngsolve
+
+        ngsolve.SetNumThreads(args.threads)
+        rows = [solve_fem(name, barrels, args.order, args.levels, args.unknowns, args.far_mm)
+                for name in args.case for barrels in (True, False) if args.foils_only is None or barrels != bool(args.foils_only)]
+        versions = {"ngsolve": ngsolve.__version__}
+    else:
+        rows = [solve_sheet(name, pitch, extrapolate) for name in args.case for pitch in args.pitch_mm for extrapolate in (False, True)]
+        versions = {"scipy": __import__("scipy").__version__}
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps({
+        "part": args.part, "measured_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "environment": {"platform": platform.platform(), "python": platform.python_version(), "numpy": np.__version__,
+                        "device": "CPU", "cpu_count": os.cpu_count(), **versions}, "rows": rows}, indent=1) + "\n")
+
+
+if __name__ == "__main__":
+    main()
