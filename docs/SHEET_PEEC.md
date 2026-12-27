@@ -1559,7 +1559,7 @@ The 18 ports on 0.25 mm cells (39629 cells, 111024 branches) take 110 to 136 ite
 did not converge on this copper at 30 MHz, and the script scaled them itself; the ringing
 frequencies are the same either way.
 
-The capacitance divided between the 18 ports and their references takes 2.5 s on these cells (210 branches),
+The capacitance divided between the 18 ports and their references takes 2.45 s on these cells (210 branches),
 26 s with the former solve ("The solve"); one frequency of the impedance takes 46 to 57 s. The ringing
 frequencies are the same with both.
 
