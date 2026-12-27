@@ -1458,10 +1458,41 @@ whatever the number of frequencies.
 What stays: the board has to be short against the wavelength. An intermediate
 pad on a long conductor, made a port, shortens the sections.
 
-Not modelled: charge on via barrels, solder mask, layers of different
+Not modelled: charge on via barrels (measured in "Around vias, against a 3D
+FEM"), solder mask, layers of different
 permittivity (`dielectric_from_kicad_stackup` takes them in series and
 reports the spread), graded grids (refused), CUDA. A cell partly covered by
 copper (`copper_faces_by_layer`) counts as covered.
+
+### Around vias, against a 3D FEM (`SHEET_VIA_CAPACITANCE_FEM3D_RESULTS.json`)
+
+A via's barrel joins the foils here and carries no charge of its own. Four
+6 x 6 mm pieces of board, 1.6 mm thick (two layers: 1.55 mm; 0.3 mm holes, 0.6 mm pads, 1 mm anti-pads,
+permittivity 4.3) against an electrostatic FEM (NGSolve, second order,
+refined to 0.6 to 1.1 million unknowns, the last step to the limit at most 0.7 %), with the barrels and
+without them; the sheet at 0.05 mm cells, extrapolated, in pF:
+
+| Piece | Branch | FEM | On the barrels | Sheet | Error | Of it the grid's | With barrel charge (trial) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| pads on the outer layers, barrel through two planes | S – GND | 0.313 | 48 % | 0.163 | -47.8 % | +0.1 % | +0.1 % |
+| 3 mm of trace on each side, barrel through two planes | S – GND | 0.870 | 17 % | 0.721 | -17.1 % | -0.6 % | -0.6 % |
+| two vias 1 mm apart in a ground pour, two layers | SW – SENSE | 0.0261 | 71 % | 0.0083 | -68.0 % | +11.0 % | +3.9 % |
+| two vias 1 mm apart in a ground pour, two layers | SW – GND | 0.396 | 19 % | 0.315 | -20.6 % | -2.4 % | -2.0 % |
+| 6 x 6 mm supply on two layers, 3 x 2 array | VIN – GND | 14.91 | 2 % | 14.61 | -2.0 % | -0.4 % | -0.4 % |
+
+- **A signal net through a via is too low**: by 17 to 48 % to its planes, by
+  two thirds to a via beside it. Outside the 5 % set for the capacitance. One
+  such via is short of 0.07 to 0.15 pF.
+- **A supply pour is right** to 2 %: its plates hold the charge, not its vias.
+- **The foils themselves are right**: without the barrels the FEM and the sheet
+  agree within 3 % (11 % on the 0.008 pF between two pads).
+- At 0.1 and 0.2 mm the raster of a 0.3 mm trace and a 0.6 mm pad moves the result by
+  up to 35 % either way, and can hide the missing charge.
+- A trial with uniformly charged cylinder segments on the barrels, a scratch
+  calculation, comes within 4 % on every branch.
+
+The impedance did not change: the five via cases of "Vias against a 3D FEM"
+give R within -1.14 to +0.34 % of the same reference at DC, 214 kHz and 1 MHz.
 
 ### The solve
 
