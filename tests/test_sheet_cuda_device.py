@@ -240,3 +240,45 @@ def test_excitations_solved_in_lockstep_match_each_solved_alone() -> None:
         assert result.metrics["converged"] and alone.metrics["converged"]
         scale = max(abs(v) for v in alone.voltage_phasor.values())
         assert max(abs(result.voltage_phasor[n] - alone.voltage_phasor[n]) for n in alone.voltage_phasor) < 1e-7 * scale
+
+
+def test_the_short_row_kernel_multiplies_as_cusparse_does() -> None:
+    _require_cuda_device()
+    import cupy as cp
+    import cupyx.scipy.sparse as csp
+    import numpy as np
+    import scipy.sparse as sp
+
+    from electrical.sheet_peec.sheet_cuda import short_row_product
+
+    rng = np.random.default_rng(3)
+    for kinds in ("dd", "dD", "DD"):
+        host = sp.random(700, 900, density=0.004, random_state=4, format="csr")
+        if kinds[0] == "D":
+            host = (host * (1.0 + 0.5j)).tocsr()
+        assert np.diff(host.indptr).min() == 0  # an empty row is a zero, not what was there
+        vectors = rng.standard_normal((3, 900))
+        if kinds[1] == "D":
+            vectors = vectors + 1j * rng.standard_normal((3, 900))
+        matrix = csp.csr_matrix(host)
+        product = cp.asnumpy(short_row_product(cp, matrix, cp.asarray(vectors)))
+        assert np.allclose(product, (host @ vectors.T).T, rtol=0.0, atol=1e-14)
+        assert np.array_equal(cp.asnumpy(short_row_product(cp, matrix, cp.asarray(vectors[1]))), product[1])
+
+
+def test_a_projection_in_place_is_the_classical_gram_schmidt_step() -> None:
+    _require_cuda_device()
+    import cupy as cp
+    import numpy as np
+    from cupy import cublas
+
+    from electrical.sheet_peec.sheet_cuda import _project_out
+
+    rng = np.random.default_rng(5)
+    basis = rng.standard_normal((3, 9, 400)) + 1j * rng.standard_normal((3, 9, 400))
+    vectors = rng.standard_normal((3, 400)) + 1j * rng.standard_normal((3, 400))
+    device = cp.asarray(vectors)
+    coefficients = cp.asnumpy(_project_out(cp, cublas, cp.asarray(basis), device, 6))
+    expected = np.einsum("kmn,kn->km", basis[:, :6].conj(), vectors)
+    assert np.allclose(coefficients, expected, rtol=1e-12)
+    assert np.allclose(cp.asnumpy(device), vectors - np.einsum("km,kmn->kn", expected, basis[:, :6]), rtol=1e-10)
