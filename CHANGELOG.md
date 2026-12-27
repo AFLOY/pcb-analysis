@@ -19,10 +19,13 @@ Versions before 0.7.0 were not tagged; see the Git history.
   copper, its dielectric loss included, as the branches `BoardNetwork` takes beside the impedance
   (`DielectricCapacitance`). Given the impedance result it divides the capacitance between all the
   pads. On the four-layer boost stage (28,195 cells, 30 ports, Ryzen 7 9700X, 8 threads) the
-  conductors' matrix takes 0.7 s and the pads' 2.1 s, beside 22 s for one frequency of the impedance;
+  conductors' matrix takes 1.1 s and the pads' 2.6 s, beside 21 s for one frequency of the impedance;
   the error against closed forms and a 2D field solve is within 3.0 % at 0.2 mm cells. The impedance
-  is unchanged. CPU only (docs/SHEET_CAPACITANCE_RESULTS.json). Via barrels carry no charge: against a
-  3D FEM a signal net through a via is 17 to 48 % low to its planes, a supply pour within 2 %
+  is unchanged. CPU only (docs/SHEET_CAPACITANCE_RESULTS.json).
+- **Via barrels carry charge in it.** A vertical connection that states its `barrel` (or
+  `resistance_barrel`) has the charge on its wall counted. Against a 3D FEM the branches of signal
+  nets through a via are within 2.3 % at 0.025 mm cells; without the walls they are 17 to 69 % too
+  low. At 0.1 and 0.2 mm cells the raster of pads and traces leaves up to 15 %
   (docs/SHEET_VIA_CAPACITANCE_FEM3D_RESULTS.json).
 - **The CUDA sheet solve iterates up to 3.6 times faster.** On an A100 the iteration of the EVM-2L
   hot loop takes 3.0 s instead of 7.8 s at 0.1 mm and 30 MHz (the whole solve 37 s instead of 44 s);

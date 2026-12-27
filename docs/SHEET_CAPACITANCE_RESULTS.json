@@ -71,50 +71,75 @@
  },
  "board": {
   "cell": {
-   "seconds": 0.16146895600104472,
+   "seconds": 0.29886665099911625,
    "runs": [
-    0.17136523999943165,
-    0.16090171100222506,
-    0.16146895600104472,
-    0.15947064500505803,
-    0.16273385499516735
+    0.31097635800688295,
+    0.29859117399610113,
+    0.3103656500024954,
+    0.29886665099911625,
+    0.29861153200181434
    ],
    "iterations": 9,
-   "residual": 0.0033311631519674376,
+   "residual": 0.004103202012429635,
    "nodes": 28195,
+   "charged_barrels": 196,
    "pieces_of_copper": 5,
    "branches_pf": {
-    "VIN|PGND": 31.076680554306105,
-    "VIN|VOUT": 0.0322670785598609,
-    "VIN|SW": 0.08047430686016402,
-    "PGND|VOUT": 44.38190561641673,
-    "PGND|SW": 13.141626744224398,
-    "VOUT|SW": 0.08212708021141554
+    "VIN|PGND": 33.00301840954548,
+    "VIN|VOUT": 0.032518993719783486,
+    "VIN|SW": 0.08053150038913001,
+    "PGND|VOUT": 47.45751813991677,
+    "PGND|SW": 13.141503426477243,
+    "VOUT|SW": 0.0821917693415299
    },
-   "largest_branch_change_against_reference": 0.17566736009652129
+   "largest_branch_change_against_reference": 0.17535952426758805
   },
   "extrapolated": {
-   "seconds": 0.7387687330046901,
+   "seconds": 1.072059731995978,
    "runs": [
-    0.7423689770002966,
-    0.7463770609974745,
-    0.7181268989952514,
-    0.7387687330046901,
-    0.7186403910018271
+    1.090962750997278,
+    1.0595366940033273,
+    1.0766626539989375,
+    1.0638781169982394,
+    1.072059731995978
    ],
    "iterations": 15,
-   "residual": 0.004749501306529607,
+   "residual": 0.005028359673574764,
    "nodes": 28195,
+   "charged_barrels": 196,
    "pieces_of_copper": 5,
    "branches_pf": {
-    "VIN|PGND": 31.483534604871657,
-    "VIN|VOUT": 0.03291998281552326,
-    "VIN|SW": 0.09563058619559815,
-    "PGND|VOUT": 44.94274103387294,
-    "PGND|SW": 13.245099480573238,
-    "VOUT|SW": 0.09729993014856521
+    "VIN|PGND": 33.848063356101285,
+    "VIN|VOUT": 0.0331241508636236,
+    "VIN|SW": 0.09573605179684509,
+    "PGND|VOUT": 48.72066677445418,
+    "PGND|SW": 13.24498782016156,
+    "VOUT|SW": 0.09729597248171007
    },
-   "largest_branch_change_against_reference": 0.020415128133805416
+   "largest_branch_change_against_reference": 0.020548351256380215
+  },
+  "foils_alone": {
+   "seconds": 0.7870023889990989,
+   "runs": [
+    0.7940430029993877,
+    0.7702205069945194,
+    0.7846741270041093,
+    0.7870023889990989,
+    0.7875614879958448
+   ],
+   "iterations": 16,
+   "residual": 0.0033227135279607694,
+   "nodes": 28195,
+   "charged_barrels": 0,
+   "pieces_of_copper": 5,
+   "branches_pf": {
+    "VIN|PGND": 31.483690294759207,
+    "VIN|VOUT": 0.03291856670955919,
+    "VIN|SW": 0.09563508260937498,
+    "PGND|VOUT": 44.942993758361396,
+    "PGND|SW": 13.245151623248073,
+    "VOUT|SW": 0.09728556996369418
+   }
   }
  },
  "divided": {
@@ -268,9 +293,9 @@
   }
  },
  "impedance": {
-  "seconds": 21.74234725200222,
-  "peak_memory_mib": 1323.14453125,
-  "kept_memory_mib": 366.29296875,
+  "seconds": 21.370377967999957,
+  "peak_memory_mib": 1563.1328125,
+  "kept_memory_mib": 364.90625,
   "ports": 30,
   "frequency_hz": 30000000.0,
   "settings": {
@@ -279,34 +304,49 @@
   },
   "divided": {
    "cell": {
-    "seconds": 0.35589673899812624,
+    "seconds": 0.5167110830007005,
     "runs": [
-     0.36099625100177946,
-     0.3469654389991774,
-     0.35589673899812624,
-     0.3658224299942958,
-     0.3519690180037287
+     0.5200888420004048,
+     0.5100221920001786,
+     0.5167110830007005,
+     0.5083905119972769,
+     0.5195042740015197
     ],
     "iterations": 6,
-    "residual": 0.0005073009984343608,
+    "residual": 0.0016605443738741982,
     "distributions": 35,
     "branches": 561,
-    "smallest_eigenvalue_over_largest": 0.0026164483127477578
+    "smallest_eigenvalue_over_largest": 0.002483597349320847
    },
    "extrapolated": {
-    "seconds": 2.1075331200045184,
+    "seconds": 2.5736124200047925,
     "runs": [
-     2.115026099003444,
-     2.1075331200045184,
-     2.0985362360006548,
-     2.105017579997366,
-     2.111539512996387
+     2.5827202569998917,
+     2.556216775003122,
+     2.5740657770002144,
+     2.559238602996629,
+     2.5736124200047925
     ],
     "iterations": 11,
-    "residual": 0.0009971882436897582,
+    "residual": 0.0016668910465230107,
     "distributions": 35,
     "branches": 561,
-    "smallest_eigenvalue_over_largest": 0.0031302973592969227
+    "smallest_eigenvalue_over_largest": 0.002930778789299687
+   },
+   "foils_alone": {
+    "seconds": 2.098227564994886,
+    "runs": [
+     2.103897477994906,
+     2.0882676990004256,
+     2.098227564994886,
+     2.0992626040024334,
+     2.09192553399771
+    ],
+    "iterations": 11,
+    "residual": 0.0010132646571934926,
+    "distributions": 35,
+    "branches": 561,
+    "smallest_eigenvalue_over_largest": 0.0031302974554479144
    }
   }
  },
@@ -407,25 +447,26 @@
   ]
  },
  "reference": {
-  "seconds": 5.150827219003986,
+  "seconds": 5.909263290996023,
   "runs": [
-   6.488675737004087,
-   5.605948454001918,
-   5.150352632001159,
-   5.150827219003986,
-   5.138097396004014
+   6.073142565997841,
+   5.95554756999627,
+   5.909263290996023,
+   5.8872608759993454,
+   5.8881445359947975
   ],
   "iterations": 22,
-  "residual": 0.013367287310732006,
+  "residual": 0.014732664116252013,
   "nodes": 28195,
+  "charged_barrels": 196,
   "pieces_of_copper": 5,
   "branches_pf": {
-   "VIN|PGND": 31.553916821412265,
-   "VIN|VOUT": 0.032848734439599174,
-   "VIN|SW": 0.0976235841754207,
-   "PGND|VOUT": 45.04106250195877,
-   "PGND|SW": 13.265819438584371,
-   "VOUT|SW": 0.09928227951928997
+   "VIN|PGND": 33.97830605849316,
+   "VIN|VOUT": 0.03306126693455349,
+   "VIN|SW": 0.09765649729672223,
+   "PGND|VOUT": 48.914047341979256,
+   "PGND|SW": 13.265726078089267,
+   "VOUT|SW": 0.09933718791174158
   }
  },
  "solver": {
@@ -591,11 +632,16 @@
    "share_of_one_impedance_frequency": 0.1
   },
   "largest_error": 0.03049897935050294,
-  "share_of_one_impedance_frequency": 0.033978333822106445,
+  "share_of_one_impedance_frequency": 0.05016568886152983,
   "meets_criteria": true,
   "divided_between_pads": {
-   "share_of_one_impedance_frequency": 0.0969321801173256,
-   "meets_criteria": true
+   "share_of_one_impedance_frequency": 0.12042896124057911,
+   "meets_criteria": false,
+   "status": "adopted over the time criterion: the walls of the via barrels take it there, and without them a signal net through a via is 17 to 69 % off (SHEET_VIA_CAPACITANCE_FEM3D_RESULTS.json); paid once for all frequencies"
+  },
+  "share_without_barrel_walls": {
+   "conductors": 0.03682678847222813,
+   "divided": 0.0981839239407359
   },
   "solver": {
    "status": "the block adopted, each distribution alone not",
@@ -623,7 +669,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-27T04:49:52+00:00"
+   "measured_at": "2026-12-27T09:44:03+00:00"
   },
   "divided": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
@@ -643,7 +689,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-27T04:49:47+00:00"
+   "measured_at": "2026-12-27T09:45:21+00:00"
   },
   "lumped": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
@@ -663,7 +709,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-27T04:50:20+00:00"
+   "measured_at": "2026-12-27T09:44:33+00:00"
   },
   "solver": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",

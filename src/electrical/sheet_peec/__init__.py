@@ -9,8 +9,9 @@ sheet is cut into graded filaments for the skin effect, and
 ``current_field_contract`` is the serialised problem/result schema a router
 speaks; ``port_impedance_contract`` states routed copper's pads as ports.
 A CUDA path (``sheet_cuda``) mirrors the CPU solve.  ``sheet_capacitance`` is
-the electrostatic half, the capacitance between the conductors, and
-``port_capacitance_contract`` places it between the pads of the same problem.
+the electrostatic half, the capacitance between the conductors, with the walls
+of via barrels in ``sheet_barrel_charge``; ``port_capacitance_contract`` places
+it between the pads of the same problem.
 """
 
 from .current_field_contract import (

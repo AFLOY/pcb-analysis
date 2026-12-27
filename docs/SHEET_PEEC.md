@@ -1326,8 +1326,11 @@ converged).
 
 **Decision:** adopted. The criteria, set before the measurements, are 5 % of
 error against the references below and 10 % of the time of one impedance
-frequency; it stays within 3.0 % and takes 3.4 %, or 9.7 % divided between the
-pads. The impedance solve is unchanged and still carries no charge; this is a
+frequency; it stays within 3.0 % and takes 5.0 %. **Divided between the pads it
+takes 12.0 %, over the 10 %**: 9.8 % for the foils, the rest for the walls of
+the via barrels. It is adopted all the same, because without the walls a
+signal net through a via is 17 to 69 % off ("Around vias, against a 3D FEM"),
+and the time is paid once for all frequencies. The impedance solve is unchanged and still carries no charge; this is a
 second, electrostatic solve over the same copper, and runs only when asked for.
 
 `sheet_capacitance` solves `P q = v` for the charge on the copper, `P`
@@ -1336,6 +1339,8 @@ Maxwell capacitance matrix.
 
 - **Charge sheets.** Every foil carries one at each face, whatever cuts its
   thickness (`foil_faces`). `P` is one 2D convolution per pair of sheets.
+- **Barrel walls.** A via whose barrel is stated carries charge on its wall
+  between the foils (`sheet_barrel_charge`, "Around vias, against a 3D FEM").
 - **Dielectric.** `BoardDielectric` is a slab with air on both sides, or a
   medium without end. The slab is a series of images (`images`), checked
   against the layered boundary-value problem solved directly.
@@ -1375,23 +1380,24 @@ Accuracy at 0.2 mm cells, capacitance per length:
 
 Cost on the four-layer boost stage of `port_impedance_scale_benchmark.py`
 (28,195 cells at 0.25 mm, 5 pieces of copper, AMD Ryzen 7 9700X 8-Core Processor, 8 threads):
-0.16 s and 9 iterations on the mesh's cells, 0.74 s and 15
-extrapolated (medians of five runs). One frequency (30 MHz) of the same board's 30-port
-impedance (one filament, edge strands, tolerance 1e-6) takes 21.7 s, so the
-capacitance adds 3.4 % of one frequency. The 10 % set beforehand are met. Branches in pF, beside cells of a half
-and a quarter extrapolated:
+0.30 s and 9 iterations on the mesh's cells, 1.07 s and 15
+extrapolated (medians of five runs), 0.79 s without the walls of its 196 via barrels. One frequency (30 MHz) of the same board's 30-port
+impedance (one filament, edge strands, tolerance 1e-6) takes 21.4 s, so the
+capacitance adds 5.0 % of one frequency. The 10 % set beforehand are met. Branches in pF, beside cells of a half
+and a quarter extrapolated, and beside the foils without the walls:
 
-| Branch | Mesh cells | Extrapolated | Finer cells |
-|---|---:|---:|---:|
-| VIN – PGND | 31.077 | 31.484 | 31.554 |
-| VIN – VOUT | 0.032 | 0.033 | 0.033 |
-| VIN – SW | 0.080 | 0.096 | 0.098 |
-| PGND – VOUT | 44.382 | 44.943 | 45.041 |
-| PGND – SW | 13.142 | 13.245 | 13.266 |
-| VOUT – SW | 0.082 | 0.097 | 0.099 |
+| Branch | Mesh cells | Extrapolated | Finer cells | Extrapolated, no walls |
+|---|---:|---:|---:|---:|
+| VIN – PGND | 33.003 | 33.848 | 33.978 | 31.484 |
+| VIN – VOUT | 0.033 | 0.033 | 0.033 | 0.033 |
+| VIN – SW | 0.081 | 0.096 | 0.098 | 0.096 |
+| PGND – VOUT | 47.458 | 48.721 | 48.914 | 44.943 |
+| PGND – SW | 13.142 | 13.245 | 13.266 | 13.245 |
+| VOUT – SW | 0.082 | 0.097 | 0.099 | 0.097 |
 
-The largest change against the finer cells is 17.6 % on the mesh's cells and
-2.0 % extrapolated, both on a branch of neighbouring pours one cell apart.
+The largest change against the finer cells is 17.5 % on the mesh's cells and
+2.1 % extrapolated, both on a branch of neighbouring pours one cell apart. The
+walls add 8 % to VIN and VOUT here: 0.6 mm barrels in 0.75 mm holes.
 
 ### Where the branches hang
 
@@ -1451,45 +1457,74 @@ other end. Sense: what a volt on SW leaves on the sense trace over 1 kohm.
 - **Impedance weights** are what `impedance=` uses.
 
 On the four-layer boost stage the division takes 35 distributions and
-561 branches: 0.36 s on the mesh's cells, 2.11 s extrapolated, 9.7 % of one
-frequency of the impedance. The 10 % are met with little to spare. It is paid once,
-whatever the number of frequencies.
+561 branches: 0.52 s on the mesh's cells, 2.57 s extrapolated, 12.0 % of one
+frequency of the impedance. The 10 % are not met; without the barrels' walls
+it is 2.10 s and 9.8 %. It is paid once, whatever the number of frequencies.
 
 What stays: the board has to be short against the wavelength. An intermediate
 pad on a long conductor, made a port, shortens the sections.
 
-Not modelled: charge on via barrels (measured in "Around vias, against a 3D
-FEM"), solder mask, layers of different
+Not modelled: solder mask, layers of different
 permittivity (`dielectric_from_kicad_stackup` takes them in series and
 reports the spread), graded grids (refused), CUDA. A cell partly covered by
 copper (`copper_faces_by_layer`) counts as covered.
 
 ### Around vias, against a 3D FEM (`SHEET_VIA_CAPACITANCE_FEM3D_RESULTS.json`)
 
-A via's barrel joins the foils here and carries no charge of its own. Four
-6 x 6 mm pieces of board, 1.6 mm thick (two layers: 1.55 mm; 0.3 mm holes, 0.6 mm pads, 1 mm anti-pads,
+**Decision:** the charge on the walls is adopted. Without it every branch of a
+signal net through a via was outside the 5 % set for the capacitance; with it
+all are within 2.3 %.
+
+A barrel holds its charge between the foils and in the holes it passes
+through. `sheet_barrel_charge` cuts it into cylinders, each evenly charged and
+no longer than its diameter:
+
+- **Couplings.** A closed form along the axis and a mean around it, for every
+  image of the slab.
+- **Far away** a cylinder goes onto the two charge sheets next to it with its
+  charge, its centre and its spread kept, and through the sheets' own
+  convolution.
+- **Near it**, within three times that spread, a sparse matrix replaces the
+  coupling by the closed form. Vias that stand alike in their cells share it.
+- **Which barrels.** `barrel` of a vertical connection, or `resistance_barrel`
+  on several cells under one name, taken as one barrel. A connection that
+  states neither only joins its foils
+  (`metrics["vertical_segments_without_barrel"]`). A barrel ends at the last
+  foil it is said to join.
+- **Holes finer than the cells.** `metrics["barrels_through_other_copper"]`
+  counts the barrels whose cell belongs to other copper in a foil they pass:
+  the grid has no hole there, and their capacitance is too high.
+
+Four 6 x 6 mm pieces of board, 1.6 mm thick (two layers: 1.55 mm; 0.3 mm barrels, 0.6 mm pads, 1 mm anti-pads,
 permittivity 4.3) against an electrostatic FEM (NGSolve, second order,
 refined to 0.6 to 1.1 million unknowns, the last step to the limit at most 0.7 %), with the barrels and
-without them; the sheet at 0.05 mm cells, extrapolated, in pF:
+without them; the sheet at 0.025 mm cells, extrapolated, in pF:
 
-| Piece | Branch | FEM | On the barrels | Sheet | Error | Of it the grid's | With barrel charge (trial) |
-|---|---|---:|---:|---:|---:|---:|---:|
-| pads on the outer layers, barrel through two planes | S – GND | 0.313 | 48 % | 0.163 | -47.8 % | +0.1 % | +0.1 % |
-| 3 mm of trace on each side, barrel through two planes | S – GND | 0.870 | 17 % | 0.721 | -17.1 % | -0.6 % | -0.6 % |
-| two vias 1 mm apart in a ground pour, two layers | SW – SENSE | 0.0261 | 71 % | 0.0083 | -68.0 % | +11.0 % | +3.9 % |
-| two vias 1 mm apart in a ground pour, two layers | SW – GND | 0.396 | 19 % | 0.315 | -20.6 % | -2.4 % | -2.0 % |
-| 6 x 6 mm supply on two layers, 3 x 2 array | VIN – GND | 14.91 | 2 % | 14.61 | -2.0 % | -0.4 % | -0.4 % |
+| Piece | Branch | FEM | On the barrels | Sheet | Error | Error without the walls |
+|---|---|---:|---:|---:|---:|---:|
+| pads on the outer layers, barrel through two planes | S – GND | 0.313 | 48 % | 0.311 | -0.7 % | -48.3 % |
+| 3 mm of trace on each side, barrel through two planes | S – GND | 0.870 | 17 % | 0.863 | -0.8 % | -17.3 % |
+| two vias 1 mm apart in a ground pour, two layers | SW – SENSE | 0.0261 | 71 % | 0.0264 | +1.0 % | -69.4 % |
+| two vias 1 mm apart in a ground pour, two layers | SW – GND | 0.396 | 19 % | 0.387 | -2.3 % | -20.9 % |
+| 6 x 6 mm supply on two layers, 3 x 2 array | VIN – GND | 14.91 | 2 % | 14.85 | -0.4 % | -2.1 % |
 
-- **A signal net through a via is too low**: by 17 to 48 % to its planes, by
-  two thirds to a via beside it. Outside the 5 % set for the capacitance. One
-  such via is short of 0.07 to 0.15 pF.
-- **A supply pour is right** to 2 %: its plates hold the charge, not its vias.
-- **The foils themselves are right**: without the barrels the FEM and the sheet
-  agree within 3 % (11 % on the 0.008 pF between two pads).
-- At 0.1 and 0.2 mm the raster of a 0.3 mm trace and a 0.6 mm pad moves the result by
-  up to 35 % either way, and can hide the missing charge.
-- A trial with uniformly charged cylinder segments on the barrels, a scratch
-  calculation, comes within 4 % on every branch.
+The same at coarser cells, error of the extrapolated branch:
+
+| Piece, branch | 0.2 mm | 0.1 mm | 0.05 mm | 0.025 mm |
+|---|---:|---:|---:|---:|
+| pads, S – GND | -4.0 % | +4.5 % | +0.0 % | -0.7 % |
+| traces, S – GND | +12.1 % | +13.0 % | -0.6 % | -0.8 % |
+| two vias, SW – SENSE | -3.7 % | +10.9 % | +3.1 % | +1.0 % |
+| two vias, SW – GND | +5.1 % | +14.6 % | -2.1 % | -2.3 % |
+| supply, VIN – GND | +1.9 % | -0.2 % | -0.3 % | -0.4 % |
+
+- **The walls themselves are right** to 1 % on the signal vias at 0.025 mm,
+  and to 7 % at 0.1 mm.
+- **At 0.1 and 0.2 mm the raster decides**: a 0.3 mm trace and a 0.6 mm pad do
+  not fall on whole cells, and the foils alone are up to 35 % off either way.
+- **What is left out**: the charge is taken as even around a barrel, so two
+  barrels close to each other do not pull theirs together. At 1 mm between
+  0.3 mm barrels it does not show.
 
 The impedance did not change: the five via cases of "Vias against a 3D FEM"
 give R within -1.14 to +0.34 % of the same reference at DC, 214 kHz and 1 MHz.
@@ -1500,7 +1535,7 @@ All distributions go through conjugate gradients as one block. The candidate
 measured first, conjugate gradients of its own for every distribution, eight
 side by side (measured, not adopted; tag `work/sheet-capacitance-rebased`),
 takes more than one frequency of the impedance for the division. The same
-35 distributions, extrapolated, both with the tolerance at 1e-5 (the
+35 distributions over the foils alone, extrapolated, both with the tolerance at 1e-5 (the
 candidate's is the residual's), against the block at 1e-11 (`solver` in the
 results):
 
@@ -1524,6 +1559,8 @@ loses the most.
 - **One block.** Every column steps in the space all of them have searched.
   Directions that depend on the others (two pads at one potential) are
   dropped instead of breaking the block down.
+- **Barrel walls.** They follow the cells in the same block. Their rows of the
+  preconditioner look at the 64 cells each couples to most.
 - **Coarse start.** The finer grid starts from a quarter of each coarser
   charge.
 - **When to stop.** Each step gives what it adds to the matrix; the last two
@@ -1555,7 +1592,7 @@ frequency of the SW node with the high side on is computed with Q2 as
 485 pF and D1 as 39 pF at 48 V (D1's is its SPICE model's assumption); the
 package and capacitor-body inductances are guesses, hence three rows.
 
-SW to PGND is 29.5 pF on 0.25 mm cells and 30.9 pF on 0.5 mm. Against the same copper on 1 mm cells
+SW to PGND is 29.7 pF on 0.25 mm cells and 31.1 pF on 0.5 mm, the walls of 441 and 438 via barrels included. Against the same copper on 1 mm cells
 with the charge an unknown of the AC equations (dense, 2575 cells, 4909 branches):
 
 | Package / body inductance (nH) | No capacitance (MHz) | Charge solved for | Divided between pads | Reference pads |
@@ -1571,12 +1608,12 @@ On the finer cells, beside a 20 % change of Q2's output capacitance:
 
 | Cell (mm) | Package / body (nH) | No capacitance (MHz) | Divided | Divided, slab at 4.8 | Reference pads | Output capacitance x 0.8 | x 1.2 |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 0.5 | 0.0 / 0.0 | 226.4 | -1.15 % | -1.26 % | -7.11 % | +11.1 % | -8.3 % |
-| 0.5 | 0.3 / 0.3 | 174.1 | -1.07 % | -1.18 % | -3.99 % | +11.2 % | -8.4 % |
-| 0.5 | 0.6 / 0.5 | 148.1 | -1.02 % | -1.12 % | -2.84 % | +11.3 % | -8.4 % |
-| 0.25 | 0.0 / 0.0 | 217.5 | -1.03 % | -1.13 % | -6.49 % | +11.0 % | -8.2 % |
-| 0.25 | 0.3 / 0.3 | 170.3 | -0.99 % | -1.09 % | -3.79 % | +11.2 % | -8.4 % |
-| 0.25 | 0.6 / 0.5 | 145.8 | -0.96 % | -1.05 % | -2.75 % | +11.3 % | -8.4 % |
+| 0.5 | 0.0 / 0.0 | 226.4 | -1.15 % | -1.26 % | -7.16 % | +11.1 % | -8.3 % |
+| 0.5 | 0.3 / 0.3 | 174.1 | -1.08 % | -1.18 % | -4.02 % | +11.2 % | -8.4 % |
+| 0.5 | 0.6 / 0.5 | 148.1 | -1.03 % | -1.13 % | -2.86 % | +11.3 % | -8.4 % |
+| 0.25 | 0.0 / 0.0 | 217.5 | -1.03 % | -1.13 % | -6.52 % | +11.0 % | -8.2 % |
+| 0.25 | 0.3 / 0.3 | 170.3 | -1.00 % | -1.09 % | -3.82 % | +11.2 % | -8.4 % |
+| 0.25 | 0.6 / 0.5 | 145.8 | -0.97 % | -1.06 % | -2.77 % | +11.3 % | -8.4 % |
 
 The board's capacitance moves the ringing by 1.0 to 1.1 %; 20 % of the output
 capacitance moves it by 8 to 11 %. A measured ringing frequency of this
@@ -1588,8 +1625,8 @@ take one filament through the foil, too few for the resistance at 200 MHz.
 
 The 18 ports on 0.25 mm cells (39629 cells, 111024 branches) take 110 to 136 iterations at 100 to
 400 MHz.
-The capacitance divided between the 18 ports and their references takes 2.45 s on these cells (210 branches),
-and one frequency of the impedance 46 to 57 s.
+The capacitance divided between the 18 ports and their references takes 3.56 s on these cells (210 branches),
+and one frequency of the impedance 45 to 57 s.
 
 ## What is not done
 

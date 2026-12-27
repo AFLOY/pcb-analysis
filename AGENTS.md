@@ -18,7 +18,7 @@
 
 - `src/electrical/sheet_peec/`: 2.5D sheet PEEC。sheet mesh(等間隔・tensor格子)、畳み込み演算子と
   pFFT演算子(`sheet_pfft`)、CUDA solve、板厚方向のskin filamentsと厚さ判定、導体間・PAD間の
-  静電容量(`sheet_capacitance`、`port_capacitance_contract`)、`plane_opt`向け
+  静電容量(`sheet_capacitance`、via側壁の`sheet_barrel_charge`、`port_capacitance_contract`)、`plane_opt`向け
   契約(`plane_opt_contract`、v1は`pitch_mm`、v2は格子線)。
 - `src/electrical/voxel_peec/`: PyPEECの3D voxel PEEC。配列契約(`contract`)、CUDA実行方針と
   計測(`cuda_pypeec`)、memory予測(`pypeec_memory`)。PyPEECが組立てとsolveを所有する。
