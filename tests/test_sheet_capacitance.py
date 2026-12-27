@@ -329,6 +329,18 @@ def test_the_operator_and_its_reference_give_the_same_potentials() -> None:
             np.testing.assert_allclose(field, theirs(charge), rtol=1e-10, atol=1e-12 * np.abs(field).max())
 
 
+def test_the_matrix_is_the_same_without_the_core() -> None:
+    stackup, occupancy = _three_traces()
+    slab = BoardDielectric.between_outer_copper(stackup, 4.3, 0.02)
+    mesh = SheetMesh(occupancy.shape[1:], PITCH, stackup, occupancy)
+    ours = capacitance_matrix(mesh, slab, extrapolate=True)
+    with backend.use_reference():
+        reference = capacitance_matrix(mesh, slab, extrapolate=True)
+    assert ours.iterations == reference.iterations
+    np.testing.assert_allclose(ours.c_f, reference.c_f, rtol=1e-9)
+    np.testing.assert_allclose(ours.loss_f, reference.loss_f, rtol=1e-8)
+
+
 def _scattered(mesh: SheetMesh, columns: int) -> np.ndarray:
     return np.random.default_rng(7).random((mesh.node_count, columns))
 
