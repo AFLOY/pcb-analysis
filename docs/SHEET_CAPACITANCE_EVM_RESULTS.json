@@ -13,48 +13,47 @@
   "reason": "the division between pads holds on real copper; the board's capacitance itself is below what the FET's output capacitance is known to, so a measured ringing frequency cannot confirm it, and none was available to compare with"
  },
  "instrument_measurement": false,
- "preconditioner_damping": 0.6,
  "coss_f": 4.845165248303463e-10,
  "diode_f": 3.8888888888888886e-11,
  "ring": [
   {
    "cell_mm": 0.5,
    "impedance": {
-    "wall_s": 45.20296464900093,
+    "wall_s": 42.11661618799917,
     "frequencies": [
      {
       "frequency_hz": 100000000.0,
       "cells": 9956,
       "branches": 37045,
-      "iterations": 91,
+      "iterations": 98,
       "converged": true,
-      "residual": 9.694299422975703e-07,
-      "solve_s": 13.690803653998955
+      "residual": 9.972287343197719e-07,
+      "solve_s": 12.514390578002349
      },
      {
       "frequency_hz": 200000000.0,
       "cells": 9956,
       "branches": 37045,
-      "iterations": 103,
+      "iterations": 104,
       "converged": true,
-      "residual": 9.85758596575144e-07,
-      "solve_s": 14.464015801999267
+      "residual": 9.781056680824079e-07,
+      "solve_s": 13.219389551999484
      },
      {
       "frequency_hz": 400000000.0,
       "cells": 9956,
       "branches": 37045,
-      "iterations": 118,
+      "iterations": 122,
       "converged": true,
-      "residual": 9.918486903164413e-07,
-      "solve_s": 16.015712268999778
+      "residual": 9.775464109354538e-07,
+      "solve_s": 15.356290211999294
      }
     ]
    },
    "capacitance_s": {
-    "divided": 3.7644253939997725,
-    "reference": 1.0554505510008312,
-    "divided, core permittivity": 3.7835505869988992
+    "divided": 3.6932085859989456,
+    "reference": 1.0571594380016904,
+    "divided, core permittivity": 3.7460608250003133
    },
    "nets": [
     "Net-(U1-SW)",
@@ -64,17 +63,17 @@
    "net_c_f": [
     [
      0.0,
-     1.0995517178431763e-12,
-     3.094100708955399e-11
+     1.099551717878682e-12,
+     3.094100708951636e-11
     ],
     [
-     1.0995517178431763e-12,
+     1.099551717878682e-12,
      0.0,
-     7.566710529095794e-11
+     7.566710529075983e-11
     ],
     [
-     3.094100708955399e-11,
-     7.566710529095794e-11,
+     3.094100708951636e-11,
+     7.566710529075983e-11,
      0.0
     ]
    ],
@@ -90,32 +89,32 @@
      "cases": {
       "none": {
        "ring_hz": 226359124.22839504,
-       "ohm": 24.468801531251728,
+       "ohm": 24.468802189959224,
        "shift": 0.0
       },
       "divided": {
        "ring_hz": 223759297.83950618,
-       "ohm": 23.76649483924663,
+       "ohm": 23.766495401225338,
        "shift": -0.011485405758442702
       },
       "reference": {
        "ring_hz": 210274864.9691358,
-       "ohm": 22.85438487592622,
+       "ohm": 22.854385482470512,
        "shift": -0.07105637695889977
       },
       "divided, core permittivity": {
        "ring_hz": 223516647.3765432,
-       "ohm": 23.68985271487547,
+       "ohm": 23.689853339558578,
        "shift": -0.012557376962564204
       },
       "output capacitance x 0.8": {
        "ring_hz": 251375231.4814815,
-       "ohm": 29.632587891579732,
+       "ohm": 29.63258860995543,
        "shift": 0.11051512652012807
       },
       "output capacitance x 1.2": {
        "ring_hz": 207663483.79629627,
-       "ohm": 20.761048390486476,
+       "ohm": 20.76104896159914,
        "shift": -0.08259282896515796
       }
      }
@@ -126,32 +125,32 @@
      "cases": {
       "none": {
        "ring_hz": 174096836.41975304,
-       "ohm": 35.71338052858094,
+       "ohm": 35.713381056506115,
        "shift": 0.0
       },
       "divided": {
        "ring_hz": 172236516.2037037,
-       "ohm": 34.91742737518214,
+       "ohm": 34.91742778069833,
        "shift": -0.010685548653877053
       },
       "reference": {
        "ring_hz": 167152411.26543212,
-       "ohm": 34.13952348326551,
+       "ohm": 34.13952390776937,
        "shift": -0.03988829031664709
       },
       "divided, core permittivity": {
        "ring_hz": 172040084.8765432,
-       "ohm": 34.83046909700731,
+       "ohm": 34.83046956752133,
        "shift": -0.011813836399938715
       },
       "output capacitance x 0.8": {
        "ring_hz": 193659085.64814812,
-       "ohm": 43.09401951251488,
+       "ohm": 43.09402019759278,
        "shift": 0.11236418553424987
       },
       "output capacitance x 1.2": {
        "ring_hz": 159503144.29012346,
-       "ohm": 30.45740419966195,
+       "ohm": 30.457404599607777,
        "shift": -0.08382514254563322
       }
      }
@@ -162,32 +161,32 @@
      "cases": {
       "none": {
        "ring_hz": 148121682.09876543,
-       "ohm": 44.02299714361239,
+       "ohm": 44.022997485457125,
        "shift": 0.0
       },
       "divided": {
        "ring_hz": 146608005.40123457,
-       "ohm": 43.168406118516394,
+       "ohm": 43.168406330913115,
        "shift": -0.010219143315706947
       },
       "reference": {
        "ring_hz": 143915740.74074075,
-       "ohm": 42.32912432849894,
+       "ohm": 42.329124568304465,
        "shift": -0.028395176846697012
       },
       "divided, core permittivity": {
        "ring_hz": 146457793.20987657,
-       "ohm": 43.07435430780364,
+       "ohm": 43.07435457631822,
        "shift": -0.011233256774517364
       },
       "output capacitance x 0.8": {
        "ring_hz": 164864564.04320985,
-       "ohm": 53.20926611097728,
+       "ohm": 53.20926662499719,
        "shift": 0.11303464629358251
       },
       "output capacitance x 1.2": {
        "ring_hz": 135654070.21604937,
-       "ohm": 37.51492445346966,
+       "ohm": 37.514924651640996,
        "shift": -0.08417141708128073
       }
      }
@@ -197,16 +196,16 @@
   {
    "cell_mm": 0.25,
    "impedance": {
-    "wall_s": 177.9316724579985,
+    "wall_s": 155.75093090799783,
     "frequencies": [
      {
       "frequency_hz": 100000000.0,
       "cells": 39629,
       "branches": 111024,
-      "iterations": 109,
+      "iterations": 110,
       "converged": true,
-      "residual": 9.414569061984248e-07,
-      "solve_s": 53.081727318998674
+      "residual": 9.47878768033982e-07,
+      "solve_s": 46.26870138000231
      },
      {
       "frequency_hz": 200000000.0,
@@ -214,24 +213,24 @@
       "branches": 111024,
       "iterations": 120,
       "converged": true,
-      "residual": 9.849019555211693e-07,
-      "solve_s": 58.98387648700009
+      "residual": 9.94491558021443e-07,
+      "solve_s": 51.41443526000148
      },
      {
       "frequency_hz": 400000000.0,
       "cells": 39629,
       "branches": 111024,
-      "iterations": 115,
+      "iterations": 136,
       "converged": true,
-      "residual": 9.869357850340896e-07,
-      "solve_s": 64.52431131999947
+      "residual": 9.962394194800562e-07,
+      "solve_s": 56.72246790099962
      }
     ]
    },
    "capacitance_s": {
-    "divided": 26.590850489999866,
-    "reference": 5.719817185001375,
-    "divided, core permittivity": 26.880707461001293
+    "divided": 26.404839863000234,
+    "reference": 5.7598122769995825,
+    "divided, core permittivity": 26.939581554997858
    },
    "nets": [
     "Net-(U1-SW)",
@@ -241,17 +240,17 @@
    "net_c_f": [
     [
      0.0,
-     1.3632490575769123e-12,
-     2.9508464338241043e-11
+     1.363249056843372e-12,
+     2.9508464336125626e-11
     ],
     [
-     1.3632490575769123e-12,
+     1.363249056843372e-12,
      0.0,
-     7.736599444192721e-11
+     7.736599444235032e-11
     ],
     [
-     2.9508464338241043e-11,
-     7.736599444192721e-11,
+     2.9508464336125626e-11,
+     7.736599444235032e-11,
      0.0
     ]
    ],
@@ -267,32 +266,32 @@
      "cases": {
       "none": {
        "ring_hz": 217485050.15432099,
-       "ohm": 44.9961394889704,
+       "ohm": 44.99613939656936,
        "shift": 0.0
       },
       "divided": {
        "ring_hz": 215254976.85185182,
-       "ohm": 43.519849020344054,
+       "ohm": 43.51984915887895,
        "shift": -0.01025391538814635
       },
       "reference": {
        "ring_hz": 203376658.95061728,
-       "ohm": 41.20044669452246,
+       "ohm": 41.20044645405684,
        "shift": -0.06487062533122534
       },
       "divided, core permittivity": {
        "ring_hz": 215035435.95679012,
-       "ohm": 43.36074090746781,
+       "ohm": 43.360741054722425,
        "shift": -0.011263368198378143
       },
       "output capacitance x 0.8": {
        "ring_hz": 241438117.28395063,
-       "ohm": 56.68712210264313,
+       "ohm": 56.687121893272895,
        "shift": 0.11013661450583956
       },
       "output capacitance x 1.2": {
        "ring_hz": 199575135.03086418,
-       "ohm": 37.058713357058274,
+       "ohm": 37.058713324386574,
        "shift": -0.08235009767682178
       }
      }
@@ -303,32 +302,32 @@
      "cases": {
       "none": {
        "ring_hz": 170283757.71604934,
-       "ohm": 59.030893682943834,
+       "ohm": 59.030893924448115,
        "shift": 0.0
       },
       "divided": {
        "ring_hz": 168596759.25925922,
-       "ohm": 57.446270593071404,
+       "ohm": 57.446271133651074,
        "shift": -0.009906983962635008
       },
       "reference": {
        "ring_hz": 163824633.48765433,
-       "ohm": 55.94936069804488,
+       "ohm": 55.94936078154987,
        "shift": -0.03793153448707476
       },
       "divided, core permittivity": {
        "ring_hz": 168434992.28395063,
-       "ohm": 57.27383431492621,
+       "ohm": 57.27383487500216,
        "shift": -0.010856968726175031
       },
       "output capacitance x 0.8": {
        "ring_hz": 189349151.23456788,
-       "ohm": 74.06895652652308,
+       "ohm": 74.06895669319132,
        "shift": 0.1119624899886833
       },
       "output capacitance x 1.2": {
        "ring_hz": 156059818.6728395,
-       "ohm": 48.86129611084349,
+       "ohm": 48.86129635448284,
        "shift": -0.08353080313701133
       }
      }
@@ -339,32 +338,32 @@
      "cases": {
       "none": {
        "ring_hz": 145822280.09259257,
-       "ohm": 68.84625272319717,
+       "ohm": 68.84625326801098,
        "shift": 0.0
       },
       "divided": {
        "ring_hz": 144424151.23456788,
-       "ohm": 67.18429750186783,
+       "ohm": 67.18429844378785,
        "shift": -0.009587896013811603
       },
       "reference": {
        "ring_hz": 141812770.0617284,
-       "ohm": 65.91982976034515,
+       "ohm": 65.91983016785278,
        "shift": -0.02749586708093077
       },
       "divided, core permittivity": {
        "ring_hz": 144285493.82716048,
-       "ohm": 67.00259725746376,
+       "ohm": 67.00259813400255,
        "shift": -0.01053876173418955
       },
       "output capacitance x 0.8": {
        "ring_hz": 162253182.87037036,
-       "ohm": 86.33010516653273,
+       "ohm": 86.33010573981366,
        "shift": 0.11267758786479454
       },
       "output capacitance x 1.2": {
        "ring_hz": 133574209.10493825,
-       "ohm": 57.03618590083049,
+       "ohm": 57.03618638391132,
        "shift": -0.08399313863339108
       }
      }
@@ -375,16 +374,16 @@
  "direct": {
   "cell_mm": 1.0,
   "impedance": {
-   "wall_s": 1.041118233000816,
+   "wall_s": 0.9486767479975242,
    "frequencies": [
     {
      "frequency_hz": 200000000.0,
      "cells": 2575,
      "branches": 4909,
-     "iterations": 66,
+     "iterations": 62,
      "converged": true,
-     "residual": 9.742386425267593e-09,
-     "solve_s": 1.007326072000069
+     "residual": 9.785151483322896e-09,
+     "solve_s": 0.9194352589984192
     }
    ]
   },
@@ -407,7 +406,7 @@
      },
      "divided": {
       "ring_hz": 223009552.4691358,
-      "ohm": 37.70178378809116,
+      "ohm": 37.701783788408626,
       "shift": -0.009609808297280864
      },
      "reference": {
@@ -433,7 +432,7 @@
      },
      "divided": {
       "ring_hz": 171554027.77777776,
-      "ohm": 54.98306677061478,
+      "ohm": 54.98306677092091,
       "shift": -0.009162087954939335
      },
      "reference": {
@@ -459,7 +458,7 @@
      },
      "divided": {
       "ring_hz": 146126589.50617284,
-      "ohm": 66.65279321546852,
+      "ohm": 66.65279321574525,
       "shift": -0.008775614778230523
      },
      "reference": {
@@ -471,164 +470,8 @@
    }
   ]
  },
- "preconditioner": {
-  "cell_mm": 0.5,
-  "ports": "C5.1 to Q1.D",
-  "rows": [
-   {
-    "scale": 1.0,
-    "frequency_hz": 1000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 69,
-    "converged": true,
-    "residual": 9.468796793139923e-07,
-    "solve_s": 0.9446505390005768,
-    "inductance_h": 1.524267761699462e-09,
-    "resistance_ohm": 0.0002619442874577732
-   },
-   {
-    "scale": 0.9,
-    "frequency_hz": 1000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 59,
-    "converged": true,
-    "residual": 8.241278006531201e-07,
-    "solve_s": 1.3430154389989184,
-    "inductance_h": 1.5242677523861446e-09,
-    "resistance_ohm": 0.000261944294876424
-   },
-   {
-    "scale": 0.7,
-    "frequency_hz": 1000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 46,
-    "converged": true,
-    "residual": 9.347288480705668e-07,
-    "solve_s": 1.1400683850006317,
-    "inductance_h": 1.5242677519693322e-09,
-    "resistance_ohm": 0.00026194426703979074
-   },
-   {
-    "scale": 0.6,
-    "frequency_hz": 1000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 47,
-    "converged": true,
-    "residual": 4.102983796317998e-07,
-    "solve_s": 1.1290886879996833,
-    "inductance_h": 1.5242677521309265e-09,
-    "resistance_ohm": 0.0002619442668606992
-   },
-   {
-    "scale": 0.5,
-    "frequency_hz": 1000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 46,
-    "converged": true,
-    "residual": 5.414379272336543e-07,
-    "solve_s": 1.1282559160008532,
-    "inductance_h": 1.5242677524086226e-09,
-    "resistance_ohm": 0.00026194430603771845
-   },
-   {
-    "scale": 0.0,
-    "frequency_hz": 1000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 60,
-    "converged": false,
-    "residual": 1.1819816918222704e-06,
-    "solve_s": 0.9719638990009116,
-    "inductance_h": 1.5242677496493669e-09,
-    "resistance_ohm": 0.00026194425148317756
-   },
-   {
-    "scale": 1.0,
-    "frequency_hz": 30000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 200,
-    "converged": false,
-    "residual": 0.41762699292408145,
-    "solve_s": 2.190988381000352,
-    "inductance_h": 1.5160130839007045e-09,
-    "resistance_ohm": -0.0006048813493958708,
-    "lowest_over_highest_eigenvalue": -0.013379660936347005
-   },
-   {
-    "scale": 0.9,
-    "frequency_hz": 30000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 88,
-    "converged": true,
-    "residual": 9.112581175990495e-07,
-    "solve_s": 0.8445510390010895,
-    "inductance_h": 1.5223520794092811e-09,
-    "resistance_ohm": 0.0002962360948191477,
-    "lowest_over_highest_eigenvalue": 0.0025568388605907264
-   },
-   {
-    "scale": 0.7,
-    "frequency_hz": 30000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 43,
-    "converged": false,
-    "residual": 1.1413258271296991e-06,
-    "solve_s": 0.446986137998465,
-    "inductance_h": 1.5223520729530575e-09,
-    "resistance_ohm": 0.0002962365938486113,
-    "lowest_over_highest_eigenvalue": 0.030585379825240254
-   },
-   {
-    "scale": 0.6,
-    "frequency_hz": 30000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 43,
-    "converged": false,
-    "residual": 1.1137031817619144e-06,
-    "solve_s": 0.4652813140000944,
-    "inductance_h": 1.5223520781651587e-09,
-    "resistance_ohm": 0.0002962363683169931,
-    "lowest_over_highest_eigenvalue": 0.0334134948516046
-   },
-   {
-    "scale": 0.5,
-    "frequency_hz": 30000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 44,
-    "converged": true,
-    "residual": 9.84395674673704e-07,
-    "solve_s": 0.4519013579993043,
-    "inductance_h": 1.5223520785658123e-09,
-    "resistance_ohm": 0.00029623636046578896,
-    "lowest_over_highest_eigenvalue": 0.03668740557906216
-   },
-   {
-    "scale": 0.0,
-    "frequency_hz": 30000000.0,
-    "cells": 9956,
-    "branches": 18955,
-    "iterations": 62,
-    "converged": true,
-    "residual": 8.600386718058027e-07,
-    "solve_s": 0.5057184119996236,
-    "inductance_h": 1.5223520809108071e-09,
-    "resistance_ohm": 0.00029623616944990285,
-    "lowest_over_highest_eigenvalue": 0.05807206057821662
-   }
-  ]
- },
  "environment": {
-  "ring 0.5 mm": {
+  "direct": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
    "threads": 8,
    "device": "CPU",
@@ -636,7 +479,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-26T21:35:19+00:00"
+   "measured_at": "2026-12-27T03:06:06+00:00"
   },
   "ring 0.25 mm": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
@@ -646,27 +489,17 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-26T21:39:21+00:00"
+   "measured_at": "2026-12-27T03:09:43+00:00"
   },
-  "direct": {
+  "ring 0.5 mm": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
-   "threads": 6,
+   "threads": 8,
    "device": "CPU",
    "python": "3.12.14",
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-26T21:32:29+00:00"
-  },
-  "preconditioner": {
-   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
-   "threads": 2,
-   "device": "CPU",
-   "python": "3.12.14",
-   "numpy": "2.3.5",
-   "scipy": "1.17.1",
-   "cupy": null,
-   "measured_at": "2026-12-26T21:31:37+00:00"
+   "measured_at": "2026-12-27T03:05:03+00:00"
   }
  }
 }

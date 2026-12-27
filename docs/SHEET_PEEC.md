@@ -1374,8 +1374,10 @@ Cost on the four-layer boost stage of `port_impedance_scale_benchmark.py`
 (28,195 cells at 0.25 mm, 5 pieces of copper, AMD Ryzen 7 9700X 8-Core Processor, 8 threads):
 0.7 s and 26 iterations on the mesh's cells, 4.6 s and 63
 extrapolated. One frequency (30 MHz) of the same board's 30-port
-impedance (one filament, edge strands, tolerance 1e-6) takes 125 s, so the
-capacitance adds 3.7 % of one frequency. Branches in pF, beside cells of a half
+impedance (one filament, edge strands, tolerance 1e-6) takes 22 s, so the
+capacitance adds 20.6 % of one frequency. That is over the 10 % set beforehand (not met).
+It was 3.7 % and met until the near couplings were tapered: the impedance took 125 s
+then, the capacitance as long as now. Branches in pF, beside cells of a half
 and a quarter extrapolated (31 s):
 
 | Branch | Mesh cells | Extrapolated | Finer cells |
@@ -1448,9 +1450,8 @@ other end. Sense: what a volt on SW leaves on the sense trace over 1 kohm.
 - **Impedance weights** are what `impedance=` uses.
 
 On the four-layer boost stage the division takes 35 distributions and
-561 branches: 3.6 s on the mesh's cells, 28 s extrapolated, 22.2 % of one
-frequency of the impedance. That is over the 10 % set for the capacitance beforehand
-(not met; met by the conductors' matrix alone). It is paid once, whatever the number
+561 branches: 3.8 s on the mesh's cells, 28 s extrapolated, 1.27 times one
+frequency of the impedance (not met either). It is paid once, whatever the number
 of frequencies.
 
 What stays: the board has to be short against the wavelength. An intermediate
@@ -1502,25 +1503,10 @@ division, where the frequency cannot be read, so nothing was compared with a
 measurement. The damping of the ringing is not reported either: these runs
 take one filament through the foil, too few for the resistance at 200 MHz.
 
-**The near preconditioner stalls on this copper.** On 0.5 mm cells at 30 MHz GMRES does
-not converge. `L_near`, cut one cell away, is indefinite; once the resistance no longer covers
-that, the preconditioner misleads. Scaling the couplings it keeps (one
-port, one filament, at most 200 iterations asked to 1e-6; the operator and so the
-answer are untouched):
-
-| Couplings kept x | Lowest / highest eigenvalue of `L_near` | Iterations, 1 MHz | Iterations, 30 MHz | Residual, 30 MHz |
-|---:|---:|---:|---:|---:|
-| 1.0 | -0.013 | 69 | 200 | 4.2e-01 |
-| 0.9 | +0.003 | 59 | 88 | 9.1e-07 |
-| 0.7 | +0.031 | 46 | 43 | 1.1e-06 |
-| 0.6 | +0.033 | 47 | 43 | 1.1e-06 |
-| 0.5 | +0.037 | 46 | 44 | 9.8e-07 |
-| 0.0 | +0.058 | 60 | 62 | 8.6e-07 |
-
-The script sets 0.6 by replacing the function; `src/` is unchanged. With it the 18
-ports on 0.25 mm cells (39629 cells, 111024 branches) take
-109 to 120 iterations at 100 to 400 MHz. Whether the solver should do this
-by default is a comparison on the preconditioner's own fixtures, not made here.
+The 18 ports on 0.25 mm cells (39629 cells, 111024 branches) take 110 to 136 iterations at 100 to
+400 MHz. Before the near couplings were tapered ("Couplings to the next cells, tapered") GMRES
+did not converge on this copper at 30 MHz, and the script scaled them itself; the ringing
+frequencies are the same either way.
 
 ## What is not done
 

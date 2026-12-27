@@ -103,117 +103,6 @@
    "largest_branch_change_against_reference": 0.020402184922078237
   }
  },
- "reference": {
-  "seconds": 30.533062642000004,
-  "iterations": 90,
-  "residual": 8.991345303744278e-06,
-  "nodes": 28195,
-  "pieces_of_copper": 5,
-  "branches_pf": {
-   "VIN|PGND": 31.553969768342228,
-   "VIN|VOUT": 0.03284372561817841,
-   "VIN|SW": 0.0976219171628789,
-   "PGND|VOUT": 45.04112349206878,
-   "PGND|SW": 13.265839519007427,
-   "VOUT|SW": 0.09927816471130473
-  }
- },
- "lumped": {
-  "capacitance_pf": 6.0092239165245305,
-  "length_mm": 40.0,
-  "rows": [
-   {
-    "frequency_hz": 1000000.0,
-    "electrical_length_rad": 0.0016114613011976294,
-    "short": {
-     "line_ohm": 0.06908437585338456,
-     "lumped_reference_near": 1.7389518055801818e-06,
-     "no_capacitance_reference_near": 8.694738794912444e-07,
-     "lumped_reference_far": 8.694738792711771e-07,
-     "no_capacitance_reference_far": 8.694738794945582e-07,
-     "divided_reference_far": 2.1652267812372577e-08
-    },
-    "open": {
-     "line_ohm": 26485.084955051454,
-     "lumped_reference_near": 8.693519322409192e-07,
-     "lumped_reference_far": 1.7390715046122206e-06,
-     "divided_reference_far": 2.1727292404108584e-07
-    }
-   },
-   {
-    "frequency_hz": 30000000.0,
-    "electrical_length_rad": 0.047879257122302114,
-    "short": {
-     "line_ohm": 2.0254050833754813,
-     "lumped_reference_near": 0.0015316926737294295,
-     "no_capacitance_reference_near": 0.0007642659231677719,
-     "lumped_reference_far": 0.000764265923168216,
-     "no_capacitance_reference_far": 0.000764265923168216,
-     "divided_reference_far": 1.8927528149071945e-05
-    },
-    "open": {
-     "line_ohm": 882.1622179503543,
-     "lumped_reference_near": 0.0007648504600950872,
-     "lumped_reference_far": 0.001529350228471826,
-     "divided_reference_far": 0.00019117970226023684
-    }
-   },
-   {
-    "frequency_hz": 100000000.0,
-    "electrical_length_rad": 0.15952374434321648,
-    "short": {
-     "line_ohm": 6.797653432197283,
-     "lumped_reference_near": 0.017393439842149982,
-     "no_capacitance_reference_near": 0.008497046494243935,
-     "lumped_reference_far": 0.008497046494244157,
-     "no_capacitance_reference_far": 0.008497046494244157,
-     "divided_reference_far": 0.00019854186899791667
-    },
-    "open": {
-     "line_ohm": 262.60063244357593,
-     "lumped_reference_near": 0.008569864821020495,
-     "lumped_reference_far": 0.017096081072718174,
-     "divided_reference_far": 0.0021383807593821093
-    }
-   },
-   {
-    "frequency_hz": 200000000.0,
-    "electrical_length_rad": 0.3190002920676454,
-    "short": {
-     "line_ohm": 13.952295829877778,
-     "lumped_reference_near": 0.07526778723379714,
-     "no_capacitance_reference_near": 0.034152783933304856,
-     "lumped_reference_far": 0.034152783933304745,
-     "no_capacitance_reference_far": 0.034152783933304745,
-     "divided_reference_far": 0.0006343991646532931
-    },
-    "open": {
-     "line_ohm": 127.90284275084146,
-     "lumped_reference_near": 0.035360440156824685,
-     "lumped_reference_far": 0.06999911470775372,
-     "divided_reference_far": 0.008772625067977845
-    }
-   },
-   {
-    "frequency_hz": 300000000.0,
-    "electrical_length_rad": 0.47846899419539896,
-    "short": {
-     "line_ohm": 21.908998895021956,
-     "lumped_reference_near": 0.19639149382991256,
-     "no_capacitance_reference_near": 0.07750153790825126,
-     "lumped_reference_far": 0.07750153790825137,
-     "no_capacitance_reference_far": 0.07750153790825137,
-     "divided_reference_far": 0.0007699201486705731
-    },
-    "open": {
-     "line_ohm": 81.44157475721403,
-     "lumped_reference_near": 0.08401264303429727,
-     "lumped_reference_far": 0.16415322149682834,
-     "divided_reference_far": 0.020641778509098596
-    }
-   }
-  ]
- },
  "divided": {
   "0.2": {
    "gap_mm": 0.2,
@@ -365,7 +254,7 @@
   }
  },
  "impedance": {
-  "seconds": 125.25939457599998,
+  "seconds": 22.250968706001004,
   "ports": 30,
   "frequency_hz": 30000000.0,
   "settings": {
@@ -374,21 +263,132 @@
   },
   "divided": {
    "cell": {
-    "seconds": 3.6052180519991452,
+    "seconds": 3.759994760999689,
     "iterations": 26,
-    "residual": 9.722508964141545e-06,
+    "residual": 9.925006665713145e-06,
     "distributions": 35,
     "branches": 561,
-    "smallest_eigenvalue_over_largest": 0.002616448404209078
+    "smallest_eigenvalue_over_largest": 0.0026164484068846856
    },
    "extrapolated": {
-    "seconds": 27.814725375999842,
-    "iterations": 62,
-    "residual": 9.927949381466891e-06,
+    "seconds": 28.16619997900125,
+    "iterations": 63,
+    "residual": 9.925006665713145e-06,
     "distributions": 35,
     "branches": 561,
-    "smallest_eigenvalue_over_largest": 0.003130297011590398
+    "smallest_eigenvalue_over_largest": 0.0031302970156560144
    }
+  }
+ },
+ "lumped": {
+  "capacitance_pf": 6.0092239165245305,
+  "length_mm": 40.0,
+  "rows": [
+   {
+    "frequency_hz": 1000000.0,
+    "electrical_length_rad": 0.0016114613011976294,
+    "short": {
+     "line_ohm": 0.06908437585338456,
+     "lumped_reference_near": 1.7389518055801818e-06,
+     "no_capacitance_reference_near": 8.694738794912444e-07,
+     "lumped_reference_far": 8.694738792711771e-07,
+     "no_capacitance_reference_far": 8.694738794945582e-07,
+     "divided_reference_far": 2.1652267812372577e-08
+    },
+    "open": {
+     "line_ohm": 26485.084955051454,
+     "lumped_reference_near": 8.693519322409192e-07,
+     "lumped_reference_far": 1.7390715046122206e-06,
+     "divided_reference_far": 2.1727292404108584e-07
+    }
+   },
+   {
+    "frequency_hz": 30000000.0,
+    "electrical_length_rad": 0.047879257122302114,
+    "short": {
+     "line_ohm": 2.0254050833754813,
+     "lumped_reference_near": 0.0015316926737294295,
+     "no_capacitance_reference_near": 0.0007642659231677719,
+     "lumped_reference_far": 0.000764265923168216,
+     "no_capacitance_reference_far": 0.000764265923168216,
+     "divided_reference_far": 1.8927528149071945e-05
+    },
+    "open": {
+     "line_ohm": 882.1622179503543,
+     "lumped_reference_near": 0.0007648504600950872,
+     "lumped_reference_far": 0.001529350228471826,
+     "divided_reference_far": 0.00019117970226023684
+    }
+   },
+   {
+    "frequency_hz": 100000000.0,
+    "electrical_length_rad": 0.15952374434321648,
+    "short": {
+     "line_ohm": 6.797653432197283,
+     "lumped_reference_near": 0.017393439842149982,
+     "no_capacitance_reference_near": 0.008497046494243935,
+     "lumped_reference_far": 0.008497046494244157,
+     "no_capacitance_reference_far": 0.008497046494244157,
+     "divided_reference_far": 0.00019854186899791667
+    },
+    "open": {
+     "line_ohm": 262.60063244357593,
+     "lumped_reference_near": 0.008569864821020495,
+     "lumped_reference_far": 0.017096081072718174,
+     "divided_reference_far": 0.0021383807593821093
+    }
+   },
+   {
+    "frequency_hz": 200000000.0,
+    "electrical_length_rad": 0.3190002920676454,
+    "short": {
+     "line_ohm": 13.952295829877778,
+     "lumped_reference_near": 0.07526778723379714,
+     "no_capacitance_reference_near": 0.034152783933304856,
+     "lumped_reference_far": 0.034152783933304745,
+     "no_capacitance_reference_far": 0.034152783933304745,
+     "divided_reference_far": 0.0006343991646532931
+    },
+    "open": {
+     "line_ohm": 127.90284275084146,
+     "lumped_reference_near": 0.035360440156824685,
+     "lumped_reference_far": 0.06999911470775372,
+     "divided_reference_far": 0.008772625067977845
+    }
+   },
+   {
+    "frequency_hz": 300000000.0,
+    "electrical_length_rad": 0.47846899419539896,
+    "short": {
+     "line_ohm": 21.908998895021956,
+     "lumped_reference_near": 0.19639149382991256,
+     "no_capacitance_reference_near": 0.07750153790825126,
+     "lumped_reference_far": 0.07750153790825137,
+     "no_capacitance_reference_far": 0.07750153790825137,
+     "divided_reference_far": 0.0007699201486705731
+    },
+    "open": {
+     "line_ohm": 81.44157475721403,
+     "lumped_reference_near": 0.08401264303429727,
+     "lumped_reference_far": 0.16415322149682834,
+     "divided_reference_far": 0.020641778509098596
+    }
+   }
+  ]
+ },
+ "reference": {
+  "seconds": 30.533062642000004,
+  "iterations": 90,
+  "residual": 8.991345303744278e-06,
+  "nodes": 28195,
+  "pieces_of_copper": 5,
+  "branches_pf": {
+   "VIN|PGND": 31.553969768342228,
+   "VIN|VOUT": 0.03284372561817841,
+   "VIN|SW": 0.0976219171628789,
+   "PGND|VOUT": 45.04112349206878,
+   "PGND|SW": 13.265839519007427,
+   "VOUT|SW": 0.09927816471130473
   }
  },
  "decision": {
@@ -398,10 +398,10 @@
    "share_of_one_impedance_frequency": 0.1
   },
   "largest_error": 0.0304989810600923,
-  "share_of_one_impedance_frequency": 0.03658122604304865,
-  "meets_criteria": true,
+  "share_of_one_impedance_frequency": 0.20593001084776547,
+  "meets_criteria": false,
   "divided_between_pads": {
-   "share_of_one_impedance_frequency": 0.22205699995718498,
+   "share_of_one_impedance_frequency": 1.2658415168866302,
    "meets_criteria": false
   }
  },
@@ -426,26 +426,6 @@
    "cupy": null,
    "measured_at": "2026-12-26T20:19:44+00:00"
   },
-  "reference": {
-   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
-   "threads": 8,
-   "device": "CPU",
-   "python": "3.12.14",
-   "numpy": "2.3.5",
-   "scipy": "1.17.1",
-   "cupy": null,
-   "measured_at": "2026-12-26T20:22:51+00:00"
-  },
-  "lumped": {
-   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
-   "threads": 4,
-   "device": "CPU",
-   "python": "3.12.14",
-   "numpy": "2.3.5",
-   "scipy": "1.17.1",
-   "cupy": null,
-   "measured_at": "2026-12-26T20:19:11+00:00"
-  },
   "divided": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
    "threads": 4,
@@ -464,7 +444,27 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-26T20:22:20+00:00"
+   "measured_at": "2026-12-27T03:03:37+00:00"
+  },
+  "lumped": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 4,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-26T20:19:11+00:00"
+  },
+  "reference": {
+   "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
+   "threads": 8,
+   "device": "CPU",
+   "python": "3.12.14",
+   "numpy": "2.3.5",
+   "scipy": "1.17.1",
+   "cupy": null,
+   "measured_at": "2026-12-26T20:22:51+00:00"
   }
  }
 }
