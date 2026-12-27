@@ -7,11 +7,10 @@ not part of this repository and is only read.
   the frequency the SW node rings at with the high side on, without the board's capacitance, with it divided between
   the pads and with it on the reference pads, beside what 20 % of the low-side FET's output capacitance does.
 - ``direct``: the same copper on 1 mm cells with the charge an unknown of the AC equations (dense), as the reference.
-- ``preconditioner``: why this board needs the near preconditioner's couplings damped (``DAMPING``).
 
     P=.venv/bin/python; S=experiments/sheet_capacitance_evm.py; B=<LM5145EVM-HD-20A-4L.kicad_pcb>
     $P $S --board $B --part ring --cell 0.5 --out benchmark-results/evm_ring_050.json     # likewise --cell 0.25
-    $P $S --board $B --part direct --out benchmark-results/evm_direct.json                # likewise preconditioner
+    $P $S --board $B --part direct --out benchmark-results/evm_direct.json
     $P $S --merge benchmark-results/evm_*.json --out docs/SHEET_CAPACITANCE_EVM_RESULTS.json
 """
 from __future__ import annotations
@@ -30,7 +29,6 @@ import scipy.sparse as sp
 import shapely
 from scipy.interpolate import CubicSpline
 from scipy.sparse.csgraph import connected_components
-from scipy.sparse.linalg import eigsh
 from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
@@ -63,7 +61,6 @@ COPPER_OHM_M = 1.724e-8
 COSS_F = 530e-12 * math.sqrt((40 + 0.7) / (48 + 0.7))
 DIODE_F = 350e-12 / math.sqrt(1 + 48 / 0.6)
 STRAYS = ((0.0, 0.0), (0.3e-9, 0.3e-9), (0.6e-9, 0.5e-9))
-DAMPING = 0.6
 RING_HZ, DIRECT_HZ = (100e6, 200e6, 400e6), (100e6, 140e6, 180e6, 220e6, 260e6, 300e6)
 
 
@@ -204,22 +201,16 @@ def _problem(board, cell, frequencies, *, reach=0.25, ports=None, permittivity=N
 
 
 # ---- the solves ----------------------------------------------------------------------------------------------------
-_NEAR, _AC, SEEN = sheet_peec._near_impedance, sheet_peec._solve_ac, {}
+_AC, SEEN = sheet_peec._solve_ac, {}
 
 
-def _damp(scale):
-    """Scale the couplings the near preconditioner keeps.  The operator, and so the residual, stay the solver's own."""
-    def near(*arguments):
-        z = _NEAR(*arguments)
-        own = sp.diags(z.diagonal())
-        SEEN["near"] = (own + scale * (z - own)).tocsr()
-        return SEEN["near"]
-
+def _keep():
+    """Keep the mesh and the operator of the solve in ``SEEN``."""
     def solve(mesh, operator, *arguments, **options):
         SEEN.update(mesh=mesh, operator=operator)
         return _AC(mesh, operator, *arguments, **options)
 
-    sheet_peec._near_impedance, sheet_peec._solve_ac = near, solve
+    sheet_peec._solve_ac = solve
 
 
 def _solve(problem, **settings):
@@ -267,7 +258,7 @@ def _by_net(result):
 
 def ring(board, cell, threads):
     problem = _problem(board, cell, RING_HZ)
-    _damp(DAMPING)
+    _keep()
     with thread_budget_scope(threads):
         copper, solve = _solve(problem, relative_tolerance=1e-6, maximum_iterations=5)
         solved, seconds = {"none": None}, {}
@@ -296,7 +287,7 @@ def ring(board, cell, threads):
 def direct(board, cell, threads):
     """Z I = A V, A^T I + j omega C V = I_src on the solver's own mesh, L and P written out."""
     problem = _problem(board, cell, [200e6], reach=0.3)
-    _damp(DAMPING)
+    _keep()
     with thread_budget_scope(threads):
         copper, solve = _solve(problem, relative_tolerance=1e-8, maximum_iterations=5, edge_strands=False)
         mesh, operator = SEEN["mesh"], SEEN["operator"]
@@ -370,24 +361,7 @@ def direct(board, cell, threads):
     return {"cell_mm": cell, "impedance": solve, "nodes": n, "branches": nb, "ring": rows}
 
 
-def preconditioner(board, cell, threads):
-    rows = []
-    with thread_budget_scope(threads):
-        for frequency in (1e6, 30e6):
-            problem = _problem(board, cell, [frequency], ports=["C5.1"])
-            for scale in (1.0, 0.9, 0.7, 0.6, 0.5, 0.0):
-                _damp(scale)
-                result, solve = _solve(problem, relative_tolerance=1e-6, maximum_iterations=2, edge_strands=False)
-                z, last = result.impedances[0].z_ohm[0, 0], solve["frequencies"][0]
-                rows.append({"scale": scale, **last, "inductance_h": z.imag / (2 * math.pi * frequency), "resistance_ohm": z.real})
-                if frequency > 1e6:
-                    near = sp.csr_matrix(SEEN["near"].imag)
-                    ends = [float(eigsh(near, k=1, which=w, return_eigenvectors=False, tol=1e-2, maxiter=5000)[0]) for w in ("SA", "LA")]
-                    rows[-1]["lowest_over_highest_eigenvalue"] = ends[0] / ends[1]
-    return {"cell_mm": cell, "ports": "C5.1 to Q1.D", "rows": rows}
-
-
-PARTS = {"ring": (ring, 0.5), "direct": (direct, 1.0), "preconditioner": (preconditioner, 0.5)}
+PARTS = {"ring": (ring, 0.5), "direct": (direct, 1.0)}
 
 
 def _merge(paths):
@@ -401,7 +375,7 @@ def _merge(paths):
         "decision": {"adopted": False, "worst_ring_error_against_direct": worst, "ring_shift_by_board_capacitance": [min(shifts), max(shifts)],
                      "reason": "the division between pads holds on real copper; the board's capacitance itself is below what the FET's output "
                                "capacitance is known to, so a measured ringing frequency cannot confirm it, and none was available to compare with"},
-        "instrument_measurement": False, "preconditioner_damping": DAMPING, "coss_f": COSS_F, "diode_f": DIODE_F,
+        "instrument_measurement": False, "coss_f": COSS_F, "diode_f": DIODE_F,
         "ring": rings, **one, "environment": {r["part"] + (f" {r['result']['cell_mm']} mm" if r["part"] == "ring" else ""): r["environment"] for r in read},
     }
 
