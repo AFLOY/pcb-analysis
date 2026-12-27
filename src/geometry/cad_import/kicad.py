@@ -17,7 +17,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 from .bodymap import BoardSpec, BodyMap, CopperSpec, LayerSpec, ViaSpec
 from .reader import StepModel, StepSolid
@@ -249,47 +249,61 @@ def read_kicad_stackup(board: str | Path) -> tuple[KicadStackupEntry, ...]:
 
 @dataclass(frozen=True)
 class LaminateDielectric:
-    """The dielectric between a board's outer copper layers taken as one material."""
+    """The dielectric between a board's outer copper layers."""
 
+    layers: tuple[tuple[float, float, float], ...]
+    """``(relative permittivity, loss tangent, thickness in mm)`` from the bottom up, every inner copper
+    layer's height counted to the dielectric that fills it."""
     relative_permittivity: float
+    """The layers in series, as one material."""
     loss_tangent: float
     permittivity_spread: float
-    """The largest departure of one layer's permittivity from the one above, relative."""
+    """The largest departure of one layer's permittivity from that of the whole, relative."""
 
-    def as_mapping(self) -> dict[str, float]:
+    def as_mapping(self) -> dict[str, Any]:
         """What ``port-impedance-problem/v1`` takes as ``dielectric``."""
-        return {"relative_permittivity": self.relative_permittivity, "loss_tangent": self.loss_tangent}
+        return {"layers": [{"relative_permittivity": permittivity, "loss_tangent": loss, "thickness_mm": thickness}
+                           for permittivity, loss, thickness in self.layers]}
 
 
 def dielectric_from_kicad_stackup(entries: Sequence[KicadStackupEntry]) -> LaminateDielectric:
-    """The laminate of a KiCad stackup as one dielectric, its layers in series.
+    """The laminate of a KiCad stackup, layer by layer.
 
-    ``sum t / sum (t / eps)`` is exact for a field from the top copper to the
-    bottom; between two neighbouring copper layers the field sees only the
-    laminate there, which ``permittivity_spread`` lets the caller judge.  A
-    layer that states no loss tangent counts as lossless.
+    Between the copper of an inner layer lies the resin of the prepreg beside
+    it; with a prepreg on both sides, or on neither, half the copper's height
+    counts to each.  A layer that states no loss tangent counts as lossless.
     """
 
     copper = [index for index, entry in enumerate(entries) if entry.type == "copper"]
     if len(copper) < 2:
         raise ValueError("the laminate needs two copper layers around it")
-    laminate = [
-        entry for entry in entries[copper[0] : copper[-1]]
-        if entry.type in ("core", "prepreg", "dielectric") and entry.thickness_mm
-    ]
-    if not laminate:
-        raise ValueError("no dielectric between the copper layers")
-    unstated = [entry.name for entry in laminate if entry.relative_permittivity is None]
+    inside = [entry for entry in entries[copper[0] : copper[-1] + 1]
+              if entry.type == "copper" or (entry.type in ("core", "prepreg", "dielectric") and entry.thickness_mm)]
+    unstated = [entry.name for entry in inside if entry.type != "copper" and entry.relative_permittivity is None]
     if unstated:
         raise ValueError(f"the stackup states no epsilon_r for {unstated}")
-    permittivity = [float(entry.relative_permittivity) for entry in laminate]  # type: ignore[arg-type]
-    thickness = [float(entry.thickness_mm) for entry in laminate]  # type: ignore[arg-type]
-    series = [t / eps for t, eps in zip(thickness, permittivity)]
-    mean = sum(thickness) / sum(series)
+    thickness = [float(entry.thickness_mm or 0.0) for entry in inside]
+    for index, entry in enumerate(inside[1:-1], start=1):
+        if entry.type != "copper":
+            continue
+        above, below = inside[index - 1], inside[index + 1]
+        if "copper" in (above.type, below.type):
+            raise ValueError(f"no dielectric between the copper layers beside {entry.name}")
+        share = 0.5 if (above.type == "prepreg") == (below.type == "prepreg") else float(above.type == "prepreg")
+        thickness[index - 1] += share * thickness[index]
+        thickness[index + 1] += (1.0 - share) * thickness[index]
+    layers = tuple(
+        (float(entry.relative_permittivity), float(entry.loss_tangent or 0.0), height)  # type: ignore[arg-type]
+        for entry, height in zip(inside, thickness) if entry.type != "copper")[::-1]
+    if not layers:
+        raise ValueError("no dielectric between the copper layers")
+    series = [height / permittivity for permittivity, _, height in layers]
+    mean = sum(height for _, _, height in layers) / sum(series)
     return LaminateDielectric(
+        layers,
         mean,
-        sum(part * (entry.loss_tangent or 0.0) for part, entry in zip(series, laminate)) / sum(series),
-        max(abs(eps / mean - 1.0) for eps in permittivity),
+        sum(part * loss for part, (_, loss, _) in zip(series, layers)) / sum(series),
+        max(abs(permittivity / mean - 1.0) for permittivity, _, _ in layers),
     )
 
 
