@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass
 import hashlib
+import importlib
 import math
 import time
 import weakref
@@ -1910,6 +1911,23 @@ LOCKSTEP_BASIS_SHARE = 0.5
 LOCKSTEP_WORKING_STEPS = 16
 
 
+def _project_out(cp: Any, cublas: Any, basis: Any, vectors: Any, steps: int) -> Any:
+    """One classical Gram-Schmidt pass, in place: ``vectors`` ``(k, n)``, each less its part along
+    the first ``steps`` vectors of its own basis in ``basis`` ``(k, length, n)``.  Returns the
+    coefficients ``(k, steps)``.
+
+    A pair of ``gemv`` an excitation reads the basis where it lies.  A batched ``matmul`` of
+    ``basis[:, :steps]``, which is not contiguous, copied it first: 40 steps of 30 ports of
+    235 k unknowns took 20 ms and 4.5 GB beside the basis, against 7.8 ms and nothing (A100).
+    """
+    coefficients = cp.empty((vectors.shape[0], steps), dtype=vectors.dtype)
+    for own, vector, along in zip(basis, vectors, coefficients):
+        columns = own[:steps].T
+        cublas.gemv("H", 1.0, columns, vector, 0.0, along)
+        cublas.gemv("N", -1.0, columns, along, 1.0, vector)
+    return coefficients
+
+
 def _lockstep_gmres(
     cp: Any, mesh: SheetMesh, members: list[int], cases: list, given_list: list, saddle: Any, saddle_many: Any,
     factored: Any, active_branches: np.ndarray, active_branches_device: Any, keep: np.ndarray, branches: int,
@@ -1932,6 +1950,9 @@ def _lockstep_gmres(
     so that it fits in a share of the free device memory.
     """
     started = time.perf_counter()
+    # The handle first: it has CuPy load its own libcublas before the module asks for one.
+    cp.cuda.device.get_cublas_handle()
+    cublas = importlib.import_module(f"{cp.__name__}.cublas")
     count = len(members)
     rhs = cp.empty((count, size), dtype=cp.complex128)
     rhs[:, :branches] = 0.0
@@ -1990,10 +2011,7 @@ def _lockstep_gmres(
             w = factored.solve_many(saddle_many(basis[:, j]))
             column = cp.zeros((k, j + 1), dtype=cp.complex128)
             for _ in range(2):  # classical Gram-Schmidt, twice
-                # conj(B) w = conj(B conj(w)): the conjugate of a step, not a copy of the basis
-                h = cp.matmul(basis[:, : j + 1], w.conj()[:, :, None])[:, :, 0].conj()
-                w = w - cp.matmul(h[:, None, :], basis[:, : j + 1])[:, 0]
-                column += h
+                column += _project_out(cp, cublas, basis, w, j + 1)
             norm = cp.linalg.norm(w, axis=1)
             basis[:, j + 1] = w / cp.maximum(norm, 1e-300)[:, None]
             hessenberg[:, : j + 1, j] = cp.asnumpy(column)
@@ -2023,8 +2041,9 @@ def _lockstep_gmres(
         for i in range(k):
             r = hessenberg[i, :done, :done]
             update[i] = np.linalg.solve(np.triu(r), g[i, :done]) if done else update[i]
-        current = current + cp.matmul(cp.asarray(update)[:, None, :], basis[:, :done])[:, 0]
-        del basis
+        for own, along, iterate in zip(basis, cp.asarray(update), current):
+            cublas.gemv("N", 1.0, own[:done].T, along, 1.0, iterate)
+        del basis, own  # ``own`` is a view of it
         x[active] = current
         cycles_of[active] += 1
         residual[active] = cp.asnumpy(
