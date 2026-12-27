@@ -725,15 +725,17 @@ their tapered answers have none to be compared with. Peak memory was 0.58 to 1.0
 earlier. Cases above 0.9x were measured again alone, five runs a side, and are judged
 by that: two at a time, solves of one matrix had differed by up to 1.27x.
 
-**Against the criteria**, set before the comparison (converged in every case, answers
+**Decision:** adopted, 2026-12-27. One case is outside the criteria; the owner of the repository
+accepted it, for a preconditioner that does not stall and has nothing to tune.
+
+Against the criteria, set before the comparison (converged in every case, answers
 within 1e-6, at most 1.10x the time, 1.35x for the planes at 800 kHz, 1.05x the
 memory): 33 of 34 cases pass. The hot loop at 0.1 mm and 1 MHz does not, at 1.26x: its
 iterations go from 70 to 79, and MUMPS takes longer to factor this one matrix for as many entries
 (not explained; two others it factors no slower). Where the resistance is
 the larger part of a fine cell's impedance it covers the negative directions,
 and the whole couplings are the closer matrix: the near solves of the planes at 800 kHz take
-1.03 to 1.25x. The criteria as written are not met by that one case; whether the
-taper is taken all the same is open. (The block cases at 1 and 30 MHz were added after the
+1.03 to 1.25x. (The block cases at 1 and 30 MHz were added after the
 others had been run, under the same criteria.)
 
 **With oneMKL PARDISO** (2026.3-Product Build 20261215, 8 threads, what `auto` takes where it is

@@ -319,6 +319,7 @@ def main():
     parser.add_argument("--second", help="with --merge: the file --remeasure wrote")
     parser.add_argument("--onemkl", help="with --merge: the merged record of the same cases with oneMKL PARDISO")
     parser.add_argument("--skip", action="append", default=[], help="not the cases whose name contains this")
+    parser.add_argument("--accept", action="append", default=[], help="with --merge: a case outside the criteria the owner of the repository accepted")
     parser.add_argument("--superseded", help="with --merge: the record of the fitted rules this one replaced")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     parser.add_argument("--out", required=True)
@@ -336,7 +337,8 @@ def main():
             "measured_utc": max(p["measured_utc"] for p in parts), "environment": parts[0]["environment"],
             "settings": parts[0]["settings"], "cases": rows, "smallest_eigenvalue": [row for part in parts for row in part["spectrum"]],
             "superseded": _superseded(json.loads(Path(args.superseded).read_text())) if args.superseded else None,
-            "decision": {"adopted": bool(rows) and all(r["passes"] for r in rows), "criteria": CRITERIA,
+            "decision": {"adopted": bool(rows) and all(r["passes"] or r["case"] in args.accept for r in rows), "criteria": CRITERIA,
+                         "accepted_outside_the_criteria_by_the_owner": args.accept,
                          "measurement": (f"two cases at a time; those with a wall ratio above {CLOSE:g} again alone, {REPEATS} runs a "
                                          "side, and judged by that (first_measurement keeps the other)") if second else "one pass",
                          "failed_cases": [r["case"] for r in rows if not r["passes"]],
