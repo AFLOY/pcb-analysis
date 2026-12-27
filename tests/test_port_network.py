@@ -9,6 +9,7 @@ import pytest
 
 from electrical.port_network import (
     Branch,
+    DielectricCapacitance,
     SeriesRLC,
     capacitor,
     close_kcl,
@@ -111,6 +112,14 @@ def test_a_resistive_subckt_puts_its_resistors_on_the_pads() -> None:
 
 
 # --- lumped closure -----------------------------------------------------------
+
+
+def test_a_lossy_capacitance_between_conductors() -> None:
+    assert DielectricCapacitance(1e-12, 2e-14).impedance(1e9) == pytest.approx(1.0 / complex(2e-5, 1e-3))
+    assert DielectricCapacitance(-1e-12).impedance(1e9) == pytest.approx(1j / 1e-3)      # a branch of a divided capacitance
+    for value in (0.0, float("nan")):
+        with pytest.raises(ValueError, match="not zero"):
+            DielectricCapacitance(value)
 
 
 def test_series_rlc_impedance() -> None:
