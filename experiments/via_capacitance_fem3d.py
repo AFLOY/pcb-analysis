@@ -1,12 +1,12 @@
 """The capacitance around vias: ``sheet_capacitance`` against a 3D electrostatic finite-element solve.
 
-The sheet model puts charge on the foils' faces; a via's barrel joins them and carries none.  Four pieces of
-board (:func:`cases`), each solved three ways:
+The sheet model puts charge on the foils' faces and on the walls of the via barrels it is given.  Four pieces of
+board (:func:`cases`), each solved four ways:
 
 - the FEM with the barrels: the reference;
-- the FEM without them, every net still at one potential: what the sheet model states.  The difference of the two
-  is what it leaves out;
-- the sheet model, at several cells: its difference to the second is the grid's.
+- the FEM without them, every net still at one potential.  The difference of the two is what the barrels carry;
+- the sheet model, at several cells, with the barrels' walls and without them: the first is held against the first,
+  the second against the second, where the difference is the grid's.
 
 Compared are the branches between the nets of a board without net charge (``SheetCapacitance.isolated``).
 
@@ -258,7 +258,8 @@ def between_nets(c_f) -> np.ndarray:
 def merge(paths: list[Path]) -> dict:
     parts = [json.loads(path.read_text()) for path in paths]
     fem = {(row["case"], row["barrels"]): row for part in parts if part["part"] == "fem" for row in part["rows"]}
-    sheet = [row for part in parts if part["part"] == "sheet" for row in part["rows"]]
+    sheet = {(row["case"], row["pitch_mm"], row["extrapolated"], row["barrels"]): between_nets(row["c_f"])
+             for part in parts if part["part"] == "sheet" for row in part["rows"]}
     branches = []
     for case in cases():
         limit, step = {}, {}
@@ -275,15 +276,21 @@ def merge(paths: list[Path]) -> dict:
                     "case": case, "branch": f"{nets[i]} - {nets[j]}", "fem_pf": whole, "fem_step": step[True][i, j] / whole - 1.0,
                     "fem_foils_only_pf": foils, "fem_foils_only_step": step[False][i, j] / foils - 1.0,
                     "carried_by_the_barrels": 1.0 - foils / whole,
-                    "sheet": [{"pitch_mm": row["pitch_mm"], "extrapolated": row["extrapolated"], "pf": between_nets(row["c_f"])[i, j],
-                               "error": between_nets(row["c_f"])[i, j] / whole - 1.0,
-                               "error_of_the_grid": between_nets(row["c_f"])[i, j] / foils - 1.0}
-                              for row in sheet if row["case"] == case]})
-    finest = {b["case"] + ", " + b["branch"]: next(r for r in reversed(b["sheet"]) if r["extrapolated"])["error"] for b in branches}
+                    "sheet": [{"pitch_mm": pitch, "extrapolated": extrapolated, "pf": pf[i, j], "error": pf[i, j] / whole - 1.0,
+                               "foils_only_pf": bare[i, j], "foils_only_error": bare[i, j] / whole - 1.0,
+                               "error_of_the_grid": bare[i, j] / foils - 1.0,
+                               "error_of_the_barrels": (pf[i, j] - bare[i, j]) / (whole - foils) - 1.0}
+                              for (name, pitch, extrapolated, walls), pf in sheet.items() if walls and name == case
+                              for bare in [sheet[name, pitch, extrapolated, False]]]})
+    pitch = max(min(r["pitch_mm"] for r in b["sheet"]) for b in branches)      # the finest cells every case has
+    chosen = {b["case"] + ", " + b["branch"]: next(r for r in b["sheet"] if r["extrapolated"] and r["pitch_mm"] == pitch) for b in branches}
+    met = {k: bool(abs(r["error"]) <= CRITERION) for k, r in chosen.items()}
     return {"benchmark": "the capacitance around vias: sheet_capacitance against a 3D electrostatic FEM",
             "environment": {part["part"]: part["environment"] for part in parts}, "measured_utc": sorted({p["measured_utc"] for p in parts}),
             "branches": branches, "criterion": CRITERION,
-            "error_on_the_finest_cells": finest, "within_the_criterion": {k: bool(abs(v) <= CRITERION) for k, v in finest.items()},
+            "decision": {"adopted": all(met.values()), "what": "charge on the walls of via barrels", "cells_mm": pitch, "extrapolated": True,
+                         "error": {k: r["error"] for k, r in chosen.items()},
+                         "error_without_it": {k: r["foils_only_error"] for k, r in chosen.items()}, "within_the_criterion": met},
             "fem_levels": [{**row, "levels": [{k: v for k, v in level.items() if k != "seconds"} for level in row["levels"]]} for row in fem.values()]}
 
 
@@ -313,7 +320,8 @@ def main() -> None:
                 for name in args.case for barrels in (True, False) if args.foils_only is None or barrels != bool(args.foils_only)]
         versions = {"ngsolve": ngsolve.__version__}
     else:
-        rows = [solve_sheet(name, pitch, extrapolate) for name in args.case for pitch in args.pitch_mm for extrapolate in (False, True)]
+        rows = [solve_sheet(name, pitch, extrapolate, walls)
+                for name in args.case for pitch in args.pitch_mm for extrapolate in (False, True) for walls in (True, False)]
         versions = {"scipy": __import__("scipy").__version__}
     args.out.write_text(json.dumps({
         "part": args.part, "measured_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),

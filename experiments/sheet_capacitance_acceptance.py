@@ -159,20 +159,24 @@ def thick() -> list[dict]:
     return rows
 
 
-def _board_problem() -> PortImpedanceProblem:
+def _board_problem(barrels: bool = True) -> PortImpedanceProblem:
+    """The boost stage; without ``barrels`` its vias only join their foils, for the capacitance."""
     from experiments.port_impedance_scale_benchmark import board as fixture
 
-    return PortImpedanceProblem.from_mapping({**fixture((BOARD_HZ,)), "dielectric": {"relative_permittivity": EPS, "loss_tangent": 0.02}})
+    board = fixture((BOARD_HZ,))
+    if not barrels:
+        board["vertical_connections"] = [{k: v for k, v in via.items() if k != "barrel"} for via in board["vertical_connections"]]
+    return PortImpedanceProblem.from_mapping({**board, "dielectric": {"relative_permittivity": EPS, "loss_tangent": 0.02}})
 
 
-def _board_run(threads: int, settings: dict) -> dict:
+def _board_run(threads: int, settings: dict, barrels: bool = True) -> dict:
     with thread_budget_scope(threads):
-        results = [solve_port_capacitance_problem(_board_problem(), settings) for _ in range(5)]
+        results = [solve_port_capacitance_problem(_board_problem(barrels), settings) for _ in range(5)]
     result, runs = results[-1], [r.metrics["seconds"] for r in results]
     matrix = result.between_conductors()
     return {
         "seconds": float(np.median(runs)), "runs": runs,
-        **{key: result.metrics[key] for key in ("iterations", "residual", "nodes")},
+        **{key: result.metrics[key] for key in ("iterations", "residual", "nodes", "charged_barrels")},
         "pieces_of_copper": len(result.conductors),
         "branches_pf": {f"{a}|{b}": matrix.between(a, b) * 1e12
                         for i, a in enumerate(matrix.names) for b in matrix.names[i + 1 :]},
@@ -180,7 +184,8 @@ def _board_run(threads: int, settings: dict) -> dict:
 
 
 def board(threads: int) -> dict:
-    return {"cell": _board_run(threads, {"capacitance_extrapolate": False}), "extrapolated": _board_run(threads, {})}
+    return {"cell": _board_run(threads, {"capacitance_extrapolate": False}), "extrapolated": _board_run(threads, {}),
+            "foils_alone": _board_run(threads, {}, barrels=False)}
 
 
 def reference(threads: int) -> dict:
@@ -198,8 +203,8 @@ def impedance(threads: int) -> dict:
         seconds = time.perf_counter() - started
         print(f"impedance {seconds:.1f} s", memory, flush=True)
         divided = {}
-        for name, options in (("cell", {"capacitance_extrapolate": False}), ("extrapolated", {})):
-            results = [solve_port_capacitance_problem(_board_problem(), options, impedance=copper) for _ in range(5)]
+        for name, options, barrels in (("cell", {"capacitance_extrapolate": False}, True), ("extrapolated", {}, True), ("foils_alone", {}, False)):
+            results = [solve_port_capacitance_problem(_board_problem(barrels), options, impedance=copper) for _ in range(5)]
             result, runs = results[-1], [r.metrics["seconds"] for r in results]
             matrix = result.between_pads()
             divided[name] = {

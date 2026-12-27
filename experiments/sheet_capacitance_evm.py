@@ -39,7 +39,8 @@ sys.path.insert(0, str(ROOT))
 
 from electrical.port_network import BoardNetwork, CurrentSource, Part, SeriesRLC  # noqa: E402
 from electrical.sheet_peec import (  # noqa: E402
-    BoardDielectric, sheet_capacitance, sheet_peec, solve_port_capacitance_problem, solve_port_impedance_problem,
+    BoardDielectric, PortImpedanceProblem, port_capacitance_contract, sheet_capacitance, sheet_peec, solve_port_capacitance_problem,
+    solve_port_impedance_problem,
 )
 from electrical.threads import thread_budget_scope  # noqa: E402
 from experiments.sheet_capacitance_acceptance import _environment  # noqa: E402
@@ -281,6 +282,8 @@ def ring(board, cell, threads):
             kinds.update({f"output capacitance x {s}": peak(None, package, body, COSS_F * s) for s in (0.8, 1.2)})
             rows.append({"package_h": package, "body_h": body, "cases": _compared(kinds)})
     return {"cell_mm": cell, "impedance": solve, "capacitance_s": seconds, "nets": list(NETS),
+            "charged_barrels": solved["divided"].metrics["charged_barrels"],
+            "barrels_through_other_copper": solved["divided"].metrics["barrels_through_other_copper"],
             "net_c_f": _by_net(solved["divided"]), "pad_branches": len(solved["divided"].parts()), "dielectric": problem["dielectric"], "ring": rows}
 
 
@@ -303,18 +306,9 @@ def direct(board, cell, threads):
                 inductance[k] = (row if back is None else back).real
         inductance = (inductance + inductance.T) / 2
         d = problem["dielectric"]
-        charge = sheet_capacitance.ChargeCells.of_mesh(mesh)
-        potential = sheet_capacitance.SheetPotentialOperator(
-            mesh.shape, mesh.pitch_m, charge.sheet_z_m, BoardDielectric.between_outer_copper(mesh.stackup, d["relative_permittivity"], d["loss_tangent"]))
-        s, y, x = charge.cells.T
-        p = np.empty((len(s),) * 2)
-        for (i, j), table in potential.tables.items():
-            for one, two in {(i, j), (j, i)}:
-                u, v = np.flatnonzero(s == one), np.flatnonzero(s == two)
-                p[np.ix_(u, v)] = table[abs(y[u][:, None] - y[v]), abs(x[u][:, None] - x[v])]
-        onto = np.zeros((len(s), n))
-        onto[np.arange(len(s)), charge.node] = 1
-        c = onto.T @ np.linalg.solve(p, onto)
+        slab = BoardDielectric.between_outer_copper(mesh.stackup, d["relative_permittivity"], d["loss_tangent"])
+        barrels = port_capacitance_contract._barrels(PortImpedanceProblem.from_mapping(problem))
+        c = sheet_capacitance.capacitance_matrix(mesh, slab, potentials=np.eye(n), tolerance=1e-8, barrels=barrels).c_f     # node by node
         names = [q["name"] for q in problem["pads"]]
         at, count = names.index, len(names)
         layer = {k.name.split("#")[0]: i for i, k in enumerate(mesh.stackup.layers)}
