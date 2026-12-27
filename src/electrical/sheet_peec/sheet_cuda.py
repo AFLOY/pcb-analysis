@@ -672,22 +672,58 @@ class CudaSheetTelemetry:
         }
 
 
+def cufft_length(cells: int) -> int:
+    """The even length, no shorter than ``2 cells``, a real cuFFT takes at its best: factors 2, 3, 5 and 7.
+
+    Twice the cells is what the linear convolution needs, whatever its
+    factors: 215 x 477 cells made 430 x 954, with 43 and 53 in them, and the
+    transforms took twice the time of 432 x 960 (A100).
+    """
+    length = max(1, int(cells))
+    while True:
+        rest = length
+        for factor in (2, 3, 5, 7):
+            while rest % factor == 0:
+                rest //= factor
+        if rest == 1:
+            return 2 * length
+        length += 1
+
+
+def _embedded(table: np.ndarray, shape: tuple[int, int], padded: tuple[int, int]) -> np.ndarray:
+    """A host table over the wrapped offsets of a ``2 shape`` grid, laid out over a larger one's.
+
+    Offsets run from ``-(n - 1)`` to ``n - 1``; the negative ones sit at the
+    end of either grid.  What lies between is read by no pair of cells.
+    """
+    if table.shape == padded:
+        return table
+    out = np.zeros(padded, dtype=table.dtype)
+    (rows, cols), (tall, wide) = shape, table.shape
+    for to_row, from_row in ((slice(0, rows), slice(0, rows)),
+                             (slice(padded[0] - rows + 1, None), slice(tall - rows + 1, None))):
+        out[to_row, :cols] = table[from_row, :cols]
+        out[to_row, padded[1] - cols + 1 :] = table[from_row, wide - cols + 1 :]
+    return out
+
+
 class CudaSheetInductanceOperator:
     """Device-resident spectra for the sheet convolution operator."""
 
     def __init__(self, source: SheetInductanceOperator, cp: Any) -> None:
         self.cp = cp
         self.shape = source.shape
-        self.padded = source.padded
+        # its own grid, of lengths cuFFT is fast at; the host's stays 2 x shape
+        self.padded = (cufft_length(source.shape[0]), cufft_length(source.shape[1]))
         self.layer_count = len(source.stackup)
         self.vertical_levels = source.vertical_levels
-        # The host operator keeps spectra only on its NumPy path; with the C++
-        # core built they live in the core.  Both keep the real-space tables,
-        # whose spectra are the ones the NumPy path would have.
-        kernels = source._kernels or {key: np.fft.rfft2(table) for key, table in source._tables.items()}
-        kernels_z = source._kernels_z or {key: np.fft.rfft2(table) for key, table in source._tables_z.items()}
-        self._kernels = {key: cp.asarray(value) for key, value in kernels.items()}
-        self._kernels_z = {key: cp.asarray(value) for key, value in kernels_z.items()}
+
+        def spectrum(table: np.ndarray) -> Any:
+            return cp.fft.rfft2(cp.asarray(_embedded(table, self.shape, self.padded)))
+
+        kernels = {key: spectrum(table) for key, table in source._tables.items()}
+        kernels_z = {key: spectrum(table) for key, table in source._tables_z.items()}
+        self._kernels, self._kernels_z = kernels, kernels_z
         # The layer-pair products as one batched matrix product per axis: at
         # every frequency point the coupling of the layers is an L x L matrix
         # and the layers' spectra a vector, so the whole convolution is one
