@@ -8,22 +8,22 @@
     "width_mm": 4.8,
     "gap_mm": 1.51,
     "reference_pf_per_m": 146.64924483223731,
-    "cell": -0.005487485760539146,
-    "extrapolated": 0.0017947689642543452
+    "cell": -0.005487485759059774,
+    "extrapolated": 0.001794769017404052
    },
    {
     "width_mm": 1.2,
     "gap_mm": 1.51,
     "reference_pf_per_m": 53.10561997861637,
-    "cell": -0.0214596958153066,
-    "extrapolated": -0.0005923602273162354
+    "cell": -0.021459695815333357,
+    "extrapolated": -0.0005923602275146322
    },
    {
     "width_mm": 4.8,
     "gap_mm": 0.2,
     "reference_pf_per_m": 945.0986277001722,
-    "cell": -0.005548460300280111,
-    "extrapolated": -0.0018756254631183689
+    "cell": -0.005548460220484053,
+    "extrapolated": -0.001875625159618699
    }
   ],
   "thick": [
@@ -34,8 +34,8 @@
     "copper_um": 71.0,
     "reference_pf_per_m": 25.093102114625154,
     "reference_change_from_half_the_panels": -2.7512778704830154e-05,
-    "cell": -0.11718350924594034,
-    "extrapolated": -0.03049897935051249
+    "cell": -0.117183509245948,
+    "extrapolated": -0.03049897935050294
    },
    {
     "kind": "coplanar",
@@ -44,8 +44,8 @@
     "copper_um": 35.0,
     "reference_pf_per_m": 23.322301464648493,
     "reference_change_from_half_the_panels": -2.231610251746119e-05,
-    "cell": -0.09649949197327667,
-    "extrapolated": -0.017706752001179216
+    "cell": -0.09649949197327123,
+    "extrapolated": -0.017706752001357073
    },
    {
     "kind": "stacked",
@@ -55,7 +55,7 @@
     "reference_pf_per_m": 60.07824648224244,
     "reference_change_from_half_the_panels": -1.3577237554240895e-05,
     "cell": -0.04166162066691603,
-    "extrapolated": -0.014834730049494427
+    "extrapolated": -0.014834730049501532
    },
    {
     "kind": "stacked",
@@ -64,57 +64,57 @@
     "copper_um": 35.0,
     "reference_pf_per_m": 231.12242890746367,
     "reference_change_from_half_the_panels": -1.0621302532376475e-05,
-    "cell": -0.008944495001973807,
-    "extrapolated": -0.002698730475906297
+    "cell": -0.008944495004905684,
+    "extrapolated": -0.002698730464605781
    }
   ]
  },
  "board": {
   "cell": {
-   "seconds": 0.17776736299856566,
+   "seconds": 0.1680893759985338,
    "runs": [
-    0.18672096499722102,
-    0.17776736299856566,
-    0.1758730209985515,
-    0.17902450800102088,
-    0.17568156499692122
+    0.1742198889987776,
+    0.1680893759985338,
+    0.16431012899556663,
+    0.16978766299871495,
+    0.16529890899983002
    ],
    "iterations": 9,
-   "residual": 0.0016188765448197414,
+   "residual": 0.0033311631519674376,
    "nodes": 28195,
    "pieces_of_copper": 5,
    "branches_pf": {
-    "VIN|PGND": 31.07668819450298,
-    "VIN|VOUT": 0.03227824349937642,
-    "VIN|SW": 0.08047081586089463,
-    "PGND|VOUT": 44.381903214183325,
-    "PGND|SW": 13.141631797928312,
-    "VOUT|SW": 0.08212809197111781
+    "VIN|PGND": 31.076680554306105,
+    "VIN|VOUT": 0.0322670785598609,
+    "VIN|SW": 0.08047430686016402,
+    "PGND|VOUT": 44.38190561641673,
+    "PGND|SW": 13.141626744224398,
+    "VOUT|SW": 0.08212708021141554
    },
-   "largest_branch_change_against_reference": 0.17567611302709152
+   "largest_branch_change_against_reference": 0.17566736009652129
   },
   "extrapolated": {
-   "seconds": 0.7363937800000713,
+   "seconds": 0.7483645920001436,
    "runs": [
-    0.7592433059980976,
-    0.7363937800000713,
-    0.7372595460001321,
-    0.7240321120007138,
-    0.7332202719990164
+    0.7483645920001436,
+    0.7641414629979408,
+    0.741410144000838,
+    0.7505447909934446,
+    0.7313184550002916
    ],
    "iterations": 15,
-   "residual": 0.0045545233622169695,
+   "residual": 0.004749501306529607,
    "nodes": 28195,
    "pieces_of_copper": 5,
    "branches_pf": {
-    "VIN|PGND": 31.48355055835203,
-    "VIN|VOUT": 0.03290687742045184,
-    "VIN|SW": 0.09563220851738292,
-    "PGND|VOUT": 44.94272412750601,
-    "PGND|SW": 13.245104551462951,
-    "VOUT|SW": 0.09729194668126814
+    "VIN|PGND": 31.483534604871657,
+    "VIN|VOUT": 0.03291998281552326,
+    "VIN|SW": 0.09563058619559815,
+    "PGND|VOUT": 44.94274103387294,
+    "PGND|SW": 13.245099480573238,
+    "VOUT|SW": 0.09729993014856521
    },
-   "largest_branch_change_against_reference": 0.020366414811488043
+   "largest_branch_change_against_reference": 0.020415128133805416
   }
  },
  "divided": {
@@ -124,70 +124,70 @@
    "rows": [
     {
      "frequency_hz": 30000000.0,
-     "loop_ohm": 0.5199471707564082,
-     "sense_per_volt": 0.0018756258076595056,
+     "loop_ohm": 0.5199471707566141,
+     "sense_per_volt": 0.001875625807444882,
      "reference_pads": {
-      "loop": 0.0001000250490915045,
-      "sense": 0.23512456223481598
+      "loop": 0.00010002504869474461,
+      "sense": 0.23512456237605484
      },
      "direct_current_weights": {
-      "loop": 0.0006245140830297563,
-      "sense": 0.04983815093186623
+      "loop": 0.0006245140834254498,
+      "sense": 0.0498381508176075
      },
      "impedance_weights": {
-      "loop": 1.4390827432086665e-06,
-      "sense": 0.0025275102641557504
+      "loop": 1.4390828144472262e-06,
+      "sense": 0.0025275103788992446
      }
     },
     {
      "frequency_hz": 100000000.0,
-     "loop_ohm": 1.7687951572366667,
-     "sense_per_volt": 0.00379421870449632,
+     "loop_ohm": 1.768795157236525,
+     "sense_per_volt": 0.0037942187043627723,
      "reference_pads": {
-      "loop": 0.001785031853827788,
-      "sense": 1.8509838242804195
+      "loop": 0.0017850318539111754,
+      "sense": 1.8509838243092092
      },
      "direct_current_weights": {
-      "loop": 0.006984244800511341,
-      "sense": 0.38133505711965826
+      "loop": 0.006984244800431483,
+      "sense": 0.3813350571682969
      },
      "impedance_weights": {
-      "loop": 1.1349773740553715e-05,
-      "sense": 0.02117452691721495
+      "loop": 1.1349773670882582e-05,
+      "sense": 0.021174526878256147
      }
     },
     {
      "frequency_hz": 200000000.0,
-     "loop_ohm": 3.7966783813168177,
-     "sense_per_volt": 0.02863680572230508,
+     "loop_ohm": 3.796678381316802,
+     "sense_per_volt": 0.028636805722294312,
      "reference_pads": {
-      "loop": 0.017102210459399997,
-      "sense": 1.1169113170983824
+      "loop": 0.01710221045942042,
+      "sense": 1.116911317098266
      },
      "direct_current_weights": {
-      "loop": 0.029440233627161767,
-      "sense": 0.20930466786638902
+      "loop": 0.029440233627160545,
+      "sense": 0.20930466786696336
      },
      "impedance_weights": {
-      "loop": 0.00017757232964203605,
-      "sense": 0.014205233974368297
+      "loop": 0.00017757232963750729,
+      "sense": 0.014205233973686381
      }
     },
     {
      "frequency_hz": 300000000.0,
-     "loop_ohm": 6.499192697936153,
-     "sense_per_volt": 0.08325751078793357,
+     "loop_ohm": 6.4991926979364,
+     "sense_per_volt": 0.08325751078790565,
      "reference_pads": {
-      "loop": 0.10381755528491365,
-      "sense": 1.0404947581511852
+      "loop": 0.10381755528494141,
+      "sense": 1.0404947581511452
      },
      "direct_current_weights": {
-      "loop": 0.0729229098119983,
-      "sense": 0.15470075714734827
+      "loop": 0.07292290981203826,
+      "sense": 0.15470075714778608
      },
      "impedance_weights": {
-      "loop": 0.0010398778765679116,
-      "sense": 0.016196451575513866
+      "loop": 0.0010398778766080904,
+      "sense": 0.016196451575058123
      }
     }
    ]
@@ -198,77 +198,79 @@
    "rows": [
     {
      "frequency_hz": 30000000.0,
-     "loop_ohm": 0.7185854109713149,
-     "sense_per_volt": 0.015427199317827961,
+     "loop_ohm": 0.7185854109851181,
+     "sense_per_volt": 0.015427199323271157,
      "reference_pads": {
-      "loop": 0.00019312636530207736,
-      "sense": 0.001526310346488745
+      "loop": 0.00019312634608510302,
+      "sense": 0.0015263097638253292
      },
      "direct_current_weights": {
-      "loop": 6.393735322208053e-05,
-      "sense": 0.0002523248510348825
+      "loop": 6.393737243257425e-05,
+      "sense": 0.00025232519701839836
      },
      "impedance_weights": {
-      "loop": 1.6420372068507971e-07,
-      "sense": 4.5711473483954216e-05
+      "loop": 1.6420443266190782e-07,
+      "sense": 4.571112863741737e-05
      }
     },
     {
      "frequency_hz": 100000000.0,
-     "loop_ohm": 2.40262130811029,
-     "sense_per_volt": 0.04095351292149046,
+     "loop_ohm": 2.402621308108373,
+     "sense_per_volt": 0.04095351292118222,
      "reference_pads": {
-      "loop": 0.0022000370450156776,
-      "sense": 0.01788599178635851
+      "loop": 0.0022000370457601285,
+      "sense": 0.017885991562554576
      },
      "direct_current_weights": {
-      "loop": 0.0006977150382178501,
-      "sense": 0.002652120887981962
+      "loop": 0.0006977150374223404,
+      "sense": 0.0026521208721582514
      },
      "impedance_weights": {
-      "loop": 1.0359300493312538e-06,
-      "sense": 0.0006947584836252962
+      "loop": 1.0359293731186732e-06,
+      "sense": 0.0006947584891893065
      }
     },
     {
      "frequency_hz": 200000000.0,
-     "loop_ohm": 4.854025291168346,
-     "sense_per_volt": 0.05282959839568427,
+     "loop_ohm": 4.85402529116933,
+     "sense_per_volt": 0.052829598395174995,
      "reference_pads": {
-      "loop": 0.009332584702533864,
-      "sense": 0.07957754601981823
+      "loop": 0.009332584702101424,
+      "sense": 0.07957754578730279
      },
      "direct_current_weights": {
-      "loop": 0.002763061141420337,
-      "sense": 0.010282391874580311
+      "loop": 0.0027630611416236107,
+      "sense": 0.010282391853660984
      },
      "impedance_weights": {
-      "loop": 1.400689512817927e-05,
-      "sense": 0.003616127203586172
+      "loop": 1.4006895329627463e-05,
+      "sense": 0.003616127212035244
      }
     },
     {
      "frequency_hz": 300000000.0,
-     "loop_ohm": 7.406773216782352,
-     "sense_per_volt": 0.051507785850214004,
+     "loop_ohm": 7.406773216782636,
+     "sense_per_volt": 0.05150778585061695,
      "reference_pads": {
-      "loop": 0.022899488102239546,
-      "sense": 0.2091931725599025
+      "loop": 0.02289948810164152,
+      "sense": 0.20919317227951006
      },
      "direct_current_weights": {
-      "loop": 0.006295624453012984,
-      "sense": 0.024538559601327323
+      "loop": 0.006295624453053116,
+      "sense": 0.02453855959565357
      },
      "impedance_weights": {
-      "loop": 7.269395311860363e-05,
-      "sense": 0.010058640794664626
+      "loop": 7.269395315755855e-05,
+      "sense": 0.010058640786077275
      }
     }
    ]
   }
  },
  "impedance": {
-  "seconds": 21.7233447840008,
+  "seconds": 21.721957221001503,
+  "peak_memory_mib": 1323.10546875,
+  "kept_memory_mib": 366.1953125,
   "ports": 30,
   "frequency_hz": 30000000.0,
   "settings": {
@@ -277,153 +279,153 @@
   },
   "divided": {
    "cell": {
-    "seconds": 0.35854757800188963,
+    "seconds": 0.3531316309963586,
     "runs": [
-     0.35854757800188963,
-     0.3559421649988508,
-     0.36242019299970707,
-     0.37397257500197156,
-     0.3540279049993842
+     0.3525335570011521,
+     0.35323442699882435,
+     0.3531316309963586,
+     0.3599679239996476,
+     0.346993372993893
     ],
     "iterations": 6,
-    "residual": 0.0003968228374248096,
+    "residual": 0.0005073009984343608,
     "distributions": 35,
     "branches": 561,
-    "smallest_eigenvalue_over_largest": 0.002616448313978802
+    "smallest_eigenvalue_over_largest": 0.0026164483127477578
    },
    "extrapolated": {
-    "seconds": 2.150031979999767,
+    "seconds": 2.0979510769975604,
     "runs": [
-     2.149766572001681,
-     2.150031979999767,
-     2.1570420159987407,
-     2.15419838699745,
-     2.1439671930020268
+     2.092774245997134,
+     2.095226074998209,
+     2.0979510769975604,
+     2.126033428001392,
+     2.152577527995163
     ],
     "iterations": 11,
-    "residual": 0.0010853097001500215,
+    "residual": 0.0009971882436897582,
     "distributions": 35,
     "branches": 561,
-    "smallest_eigenvalue_over_largest": 0.0031302977970203306
+    "smallest_eigenvalue_over_largest": 0.0031302973592969227
    }
   }
  },
  "lumped": {
-  "capacitance_pf": 6.009215291305057,
+  "capacitance_pf": 6.009215293924013,
   "length_mm": 40.0,
   "rows": [
    {
     "frequency_hz": 1000000.0,
-    "electrical_length_rad": 0.001611460144707967,
+    "electrical_length_rad": 0.001611460145059123,
     "short": {
-     "line_ohm": 0.06908437585331022,
-     "lumped_reference_near": 1.7389493091208953e-06,
-     "no_capacitance_reference_near": 8.694726314766978e-07,
-     "lumped_reference_far": 8.694726317033927e-07,
-     "no_capacitance_reference_far": 8.694726317000789e-07,
-     "divided_reference_far": 2.1652202396199237e-08
+     "line_ohm": 0.06908437585331025,
+     "lumped_reference_near": 1.738949310011106e-06,
+     "no_capacitance_reference_near": 8.694726318134263e-07,
+     "lumped_reference_far": 8.694726320368075e-07,
+     "no_capacitance_reference_far": 8.694726320368075e-07,
+     "divided_reference_far": 2.1652204850077915e-08
     },
     "open": {
-     "line_ohm": 26485.122969976248,
-     "lumped_reference_near": 8.695157382328361e-07,
-     "lumped_reference_far": 1.7389039549100398e-06,
-     "divided_reference_far": 2.624629694109909e-07
+     "line_ohm": 26485.122958433407,
+     "lumped_reference_near": 8.694813995727417e-07,
+     "lumped_reference_far": 1.7389382941141915e-06,
+     "divided_reference_far": 2.6205445908404957e-07
     }
    },
    {
     "frequency_hz": 30000000.0,
-    "electrical_length_rad": 0.04787922276093167,
+    "electrical_length_rad": 0.04787922277136511,
     "short": {
-     "line_ohm": 2.0254050811440076,
-     "lumped_reference_near": 0.0015316904703572126,
-     "no_capacitance_reference_near": 0.0007642648260229851,
-     "lumped_reference_far": 0.0007642648260229851,
-     "no_capacitance_reference_far": 0.0007642648260229851,
-     "divided_reference_far": 1.8927471006035854e-05
+     "line_ohm": 2.025405081144683,
+     "lumped_reference_near": 0.0015316904710255812,
+     "no_capacitance_reference_near": 0.0007642648263561701,
+     "lumped_reference_far": 0.000764264826355948,
+     "no_capacitance_reference_far": 0.0007642648263561701,
+     "divided_reference_far": 1.892747276422206e-05
     },
     "open": {
-     "line_ohm": 882.1634851146644,
-     "lumped_reference_near": 0.0007648493611960411,
-     "lumped_reference_far": 0.0015293480319078128,
-     "divided_reference_far": 0.00019122491898468518
+     "line_ohm": 882.163484729903,
+     "lumped_reference_near": 0.0007648493614811544,
+     "lumped_reference_far": 0.0015293480326232535,
+     "divided_reference_far": 0.00019122462605256405
     }
    },
    {
     "frequency_hz": 100000000.0,
-    "electrical_length_rad": 0.15952362985855942,
+    "electrical_length_rad": 0.15952362989332147,
     "short": {
-     "line_ohm": 6.7976533484395505,
-     "lumped_reference_near": 0.01739341424621977,
-     "no_capacitance_reference_near": 0.008497034277420663,
-     "lumped_reference_far": 0.008497034277420663,
-     "no_capacitance_reference_far": 0.008497034277420663,
-     "divided_reference_far": 0.0001985412653472331
+     "line_ohm": 6.797653348464981,
+     "lumped_reference_near": 0.017393414253992465,
+     "no_capacitance_reference_near": 0.008497034281129929,
+     "lumped_reference_far": 0.008497034281129929,
+     "no_capacitance_reference_far": 0.008497034281129929,
+     "divided_reference_far": 0.0001985412850148915
     },
     "open": {
-     "line_ohm": 262.60101259832123,
-     "lumped_reference_near": 0.008569852393906136,
-     "lumped_reference_far": 0.01709605634448612,
-     "divided_reference_far": 0.002138422969421344
+     "line_ohm": 262.6010124828912,
+     "lumped_reference_near": 0.008569852397677576,
+     "lumped_reference_far": 0.017096056351996132,
+     "divided_reference_far": 0.0021384226909625563
     }
    },
    {
     "frequency_hz": 200000000.0,
-    "electrical_length_rad": 0.3190000631321212,
+    "electrical_length_rad": 0.31900006320163504,
     "short": {
-     "line_ohm": 13.95229511687133,
-     "lumped_reference_near": 0.07526766733546554,
-     "no_capacitance_reference_near": 0.034152734575971413,
-     "lumped_reference_far": 0.034152734575971636,
-     "no_capacitance_reference_far": 0.034152734575971636,
-     "divided_reference_far": 0.0006343971851275981
+     "line_ohm": 13.952295117087823,
+     "lumped_reference_near": 0.07526766737187114,
+     "no_capacitance_reference_near": 0.03415273459095822,
+     "lumped_reference_far": 0.03415273459095844,
+     "no_capacitance_reference_far": 0.03415273459095833,
+     "divided_reference_far": 0.0006343972657800452
     },
     "open": {
-     "line_ohm": 127.90303287006829,
-     "lumped_reference_near": 0.03536038724718938,
-     "lumped_reference_far": 0.06999901100745856,
-     "divided_reference_far": 0.00877265665415058
+     "line_ohm": 127.90303281234054,
+     "lumped_reference_near": 0.03536038726325499,
+     "lumped_reference_far": 0.06999901103894553,
+     "divided_reference_far": 0.008772656425420815
     }
    },
    {
     "frequency_hz": 300000000.0,
-    "electrical_length_rad": 0.47846865081487844,
+    "electrical_length_rad": 0.4784686509191423,
     "short": {
-     "line_ohm": 21.908996211619733,
-     "lumped_reference_near": 0.19639113051637802,
-     "no_capacitance_reference_near": 0.07750142492082553,
-     "lumped_reference_far": 0.07750142492082575,
-     "no_capacitance_reference_far": 0.07750142492082542,
-     "divided_reference_far": 0.0007699175818824476
+     "line_ohm": 21.908996212434523,
+     "lumped_reference_near": 0.19639113062669436,
+     "no_capacitance_reference_near": 0.07750142495513299,
+     "lumped_reference_far": 0.07750142495513287,
+     "no_capacitance_reference_far": 0.07750142495513287,
+     "divided_reference_far": 0.000769917771266999
     },
     "open": {
-     "line_ohm": 81.4417016278736,
-     "lumped_reference_near": 0.08401251026467706,
-     "lumped_reference_far": 0.16415296767135792,
-     "divided_reference_far": 0.020641789597398055
+     "line_ohm": 81.44170158935063,
+     "lumped_reference_near": 0.08401251030499061,
+     "lumped_reference_far": 0.16415296774842977,
+     "divided_reference_far": 0.02064178945968051
     }
    }
   ]
  },
  "reference": {
-  "seconds": 4.926910305002821,
+  "seconds": 5.114323312998749,
   "runs": [
-   6.446538076997967,
-   5.427815061000729,
-   4.926910305002821,
-   4.8053082049991644,
-   4.799073171998316
+   6.456442267000966,
+   5.60004212000058,
+   5.086952501995256,
+   5.114323312998749,
+   5.1046292949977214
   ],
-  "iterations": 20,
-  "residual": 0.003558565642912738,
+  "iterations": 22,
+  "residual": 0.013367287310732006,
   "nodes": 28195,
   "pieces_of_copper": 5,
   "branches_pf": {
-   "VIN|PGND": 31.553822504751277,
-   "VIN|VOUT": 0.03282642923784887,
-   "VIN|SW": 0.09762038578840712,
-   "PGND|VOUT": 45.04096304697621,
-   "PGND|SW": 13.26580059285653,
-   "VOUT|SW": 0.09927349127090981
+   "VIN|PGND": 31.553916821412265,
+   "VIN|VOUT": 0.032848734439599174,
+   "VIN|SW": 0.0976235841754207,
+   "PGND|VOUT": 45.04106250195877,
+   "PGND|SW": 13.265819438584371,
+   "VOUT|SW": 0.09928227951928997
   }
  },
  "solver": {
@@ -431,155 +433,155 @@
   "distributions": 35,
   "nodes": 28195,
   "now": {
-   "seconds": 2.1319018700014567,
+   "seconds": 2.0624321840004995,
    "runs": [
-    2.1341422050027177,
-    2.1398460309974325,
-    2.11685410499922,
-    2.1116882969981816,
-    2.1319018700014567
+    2.067318327994144,
+    2.044211090003955,
+    2.0624321840004995,
+    2.041944003998651,
+    2.067296084998816
    ],
    "iterations": 11,
-   "residual": 0.0010853097001500215,
-   "peak_memory_mib": 1434.671875,
+   "residual": 0.0009971882436897582,
+   "peak_memory_mib": 681.59375,
    "against_converged": {
     "c_f": {
-     "largest_over_sqrt_of_diagonal": 1.364320391042037e-06
+     "largest_over_sqrt_of_diagonal": 1.342313057523291e-06
     },
     "loss_f": {
-     "largest_over_sqrt_of_diagonal": 0.00036775424902509593
+     "largest_over_sqrt_of_diagonal": 0.0003608884275910504
     },
     "conductors": [
      {
       "branch": "VIN|PGND",
-      "coupling": 0.4992277443732182,
-      "relative_error": -6.60230547899765e-07
+      "coupling": 0.49922774437313744,
+      "relative_error": -6.088988981911569e-07
      },
      {
       "branch": "VIN|VOUT",
-      "coupling": 0.0003089755838771638,
-      "relative_error": 0.00017660570012578702
+      "coupling": 0.0003089755839221798,
+      "relative_error": 0.00013338444621147083
      },
      {
       "branch": "VIN|SW",
-      "coupling": 0.003886884505667748,
-      "relative_error": 1.8977723844404437e-05
+      "coupling": 0.003886884505810701,
+      "relative_error": 1.070620760756924e-05
      },
      {
       "branch": "VIN|floating",
-      "coupling": 0.5153346352084064,
-      "relative_error": -5.752564224970058e-08
+      "coupling": 0.5153346352084468,
+      "relative_error": -5.676724501579855e-08
      },
      {
       "branch": "PGND|VOUT",
-      "coupling": 0.7014928840214361,
-      "relative_error": -1.2711183632330147e-06
+      "coupling": 0.701492884021501,
+      "relative_error": -1.188575322830232e-06
      },
      {
       "branch": "PGND|SW",
-      "coupling": 0.3793692299252411,
-      "relative_error": -1.3151083160245491e-06
+      "coupling": 0.37936922992523536,
+      "relative_error": -9.682290291745943e-07
      },
      {
       "branch": "PGND|floating",
-      "coupling": 0.006749784105968066,
-      "relative_error": -2.7073421561274458e-06
+      "coupling": 0.006749784105980998,
+      "relative_error": -3.0328239026822246e-06
      },
      {
       "branch": "VOUT|SW",
-      "coupling": 0.003858831350371101,
-      "relative_error": 1.4143219600359913e-05
+      "coupling": 0.0038588313501422495,
+      "relative_error": -4.269337064322087e-06
      },
      {
       "branch": "VOUT|floating",
-      "coupling": 0.00015908343060700878,
-      "relative_error": 0.00012279465430564684
+      "coupling": 0.000159083430603259,
+      "relative_error": 0.00014569575524081557
      },
      {
       "branch": "SW|floating",
-      "coupling": 2.672575554090314e-05,
-      "relative_error": 0.0010097224599268095
+      "coupling": 2.672575554193027e-05,
+      "relative_error": 0.0010771801901943157
      }
     ]
    }
   },
   "former": {
-   "seconds": 27.90897694299929,
+   "seconds": 28.065458532000775,
    "runs": [
-    27.90897694299929
+    28.065458532000775
    ],
    "iterations": 63,
    "residual": 9.916061736746914e-06,
-   "peak_memory_mib": 684.6953125,
+   "peak_memory_mib": 987.26953125,
    "against_converged": {
     "c_f": {
-     "largest_over_sqrt_of_diagonal": 5.100296043861782e-10
+     "largest_over_sqrt_of_diagonal": 5.09657661816758e-10
     },
     "loss_f": {
-     "largest_over_sqrt_of_diagonal": 3.871302945176099e-06
+     "largest_over_sqrt_of_diagonal": 3.843091960644535e-06
     },
     "conductors": [
      {
       "branch": "VIN|PGND",
-      "coupling": 0.4992277443732182,
-      "relative_error": -2.200184479050904e-11
+      "coupling": 0.49922774437313744,
+      "relative_error": -2.151112621362472e-11
      },
      {
       "branch": "VIN|VOUT",
-      "coupling": 0.0003089755838771638,
-      "relative_error": -5.427397864465888e-09
+      "coupling": 0.0003089755839221798,
+      "relative_error": -5.572792782793101e-09
      },
      {
       "branch": "VIN|SW",
-      "coupling": 0.003886884505667748,
-      "relative_error": -1.2598365684013402e-09
+      "coupling": 0.003886884505810701,
+      "relative_error": -1.2961482998008478e-09
      },
      {
       "branch": "VIN|floating",
-      "coupling": 0.5153346352084064,
-      "relative_error": -8.980705068495354e-12
+      "coupling": 0.5153346352084468,
+      "relative_error": -8.926415162591184e-12
      },
      {
       "branch": "PGND|VOUT",
-      "coupling": 0.7014928840214361,
-      "relative_error": -2.773026253066746e-11
+      "coupling": 0.701492884021501,
+      "relative_error": -2.7441715566567382e-11
      },
      {
       "branch": "PGND|SW",
-      "coupling": 0.3793692299252411,
-      "relative_error": -2.5562219008179454e-11
+      "coupling": 0.37936922992523536,
+      "relative_error": -2.4998780823182187e-11
      },
      {
       "branch": "PGND|floating",
-      "coupling": 0.006749784105968066,
-      "relative_error": -2.6986235468484665e-10
+      "coupling": 0.006749784105980998,
+      "relative_error": -2.7156399351468963e-10
      },
      {
       "branch": "VOUT|SW",
-      "coupling": 0.003858831350371101,
-      "relative_error": 1.141939875992648e-10
+      "coupling": 0.0038588313501422495,
+      "relative_error": 1.7401857732579629e-10
      },
      {
       "branch": "VOUT|floating",
-      "coupling": 0.00015908343060700878,
-      "relative_error": -4.745981163623014e-09
+      "coupling": 0.000159083430603259,
+      "relative_error": -4.722225055431295e-09
      },
      {
       "branch": "SW|floating",
-      "coupling": 2.672575554090314e-05,
-      "relative_error": 7.452127803730946e-11
+      "coupling": 2.672575554193027e-05,
+      "relative_error": 3.644085033727151e-11
      }
     ]
    }
   },
   "converged": {
-   "seconds": 3.8261860069978866,
+   "seconds": 3.788171633001184,
    "runs": [
-    3.8261860069978866
+    3.788171633001184
    ],
    "iterations": 23,
-   "residual": 4.436235429896093e-07,
-   "peak_memory_mib": 1495.4453125
+   "residual": 9.087976133035973e-07,
+   "peak_memory_mib": 683.2109375
   }
  },
  "decision": {
@@ -588,17 +590,17 @@
    "largest_error": 0.05,
    "share_of_one_impedance_frequency": 0.1
   },
-  "largest_error": 0.03049897935051249,
-  "share_of_one_impedance_frequency": 0.0338987291009819,
+  "largest_error": 0.03049897935050294,
+  "share_of_one_impedance_frequency": 0.03445198719370463,
   "meets_criteria": true,
   "divided_between_pads": {
-   "share_of_one_impedance_frequency": 0.09897333957444993,
+   "share_of_one_impedance_frequency": 0.0965820462517619,
    "meets_criteria": true
   },
   "solver": {
    "status": "adopted on the branch in place of the former",
-   "former_over_now_seconds": 13.091117061115115,
-   "largest_branch_error": 0.0010097224599268095
+   "former_over_now_seconds": 13.607942481561846,
+   "largest_branch_error": 0.0010771801901943157
   }
  },
  "environment": {
@@ -610,7 +612,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-27T03:37:32+00:00"
+   "measured_at": "2026-12-27T04:11:20+00:00"
   },
   "board": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
@@ -620,7 +622,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-27T03:37:19+00:00"
+   "measured_at": "2026-12-27T04:11:18+00:00"
   },
   "divided": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
@@ -630,7 +632,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-27T03:37:39+00:00"
+   "measured_at": "2026-12-27T04:11:28+00:00"
   },
   "impedance": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
@@ -640,7 +642,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-27T03:37:14+00:00"
+   "measured_at": "2026-12-27T04:11:13+00:00"
   },
   "lumped": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
@@ -650,7 +652,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-27T03:37:34+00:00"
+   "measured_at": "2026-12-27T04:11:23+00:00"
   },
   "reference": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
@@ -660,7 +662,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-27T03:37:56+00:00"
+   "measured_at": "2026-12-27T04:11:46+00:00"
   },
   "solver": {
    "cpu": "AMD Ryzen 7 9700X 8-Core Processor",
@@ -670,7 +672,7 @@
    "numpy": "2.3.5",
    "scipy": "1.17.1",
    "cupy": null,
-   "measured_at": "2026-12-27T03:36:30+00:00"
+   "measured_at": "2026-12-27T04:10:23+00:00"
   }
  }
 }

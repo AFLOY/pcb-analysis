@@ -1374,7 +1374,7 @@ Accuracy at 0.2 mm cells, capacitance per length:
 
 Cost on the four-layer boost stage of `port_impedance_scale_benchmark.py`
 (28,195 cells at 0.25 mm, 5 pieces of copper, AMD Ryzen 7 9700X 8-Core Processor, 8 threads):
-0.18 s and 9 iterations on the mesh's cells, 0.74 s and 15
+0.17 s and 9 iterations on the mesh's cells, 0.75 s and 15
 extrapolated (medians of five runs). One frequency (30 MHz) of the same board's 30-port
 impedance (one filament, edge strands, tolerance 1e-6) takes 21.7 s, so the
 capacitance adds 3.4 % of one frequency. The 10 % set beforehand are met. Branches in pF, beside cells of a half
@@ -1450,8 +1450,8 @@ other end. Sense: what a volt on SW leaves on the sense trace over 1 kohm.
 - **Impedance weights** are what `impedance=` uses.
 
 On the four-layer boost stage the division takes 35 distributions and
-561 branches: 0.36 s on the mesh's cells, 2.15 s extrapolated, 9.9 % of one
-frequency of the impedance. The 10 % are met with nothing to spare. It is paid once,
+561 branches: 0.35 s on the mesh's cells, 2.10 s extrapolated, 9.7 % of one
+frequency of the impedance. The 10 % are met with little to spare. It is paid once,
 whatever the number of frequencies.
 
 What stays: the board has to be short against the wavelength. An intermediate
@@ -1474,15 +1474,17 @@ the results):
 
 | | Former | Present |
 |---|---:|---:|
-| Time (s) | 27.9 | 2.13 |
+| Time (s) | 28.1 | 2.06 |
 | Iterations, both grids | 63 | 11 |
-| Largest residual | 9.9e-6 | 1.1e-3 |
-| Largest error of an entry over `sqrt(C_ii C_jj)` | 5.1e-10 | 1.4e-6 |
-| The same of the loss | 3.9e-6 | 3.7e-4 |
-| Largest relative error of a branch between conductors | 5.4e-9 | 1.0e-3 |
-| Peak memory (MiB) | 685 | 1435 |
+| Largest residual | 9.9e-6 | 1.0e-3 |
+| Largest error of an entry over `sqrt(C_ii C_jj)` | 5.1e-10 | 1.3e-6 |
+| The same of the loss | 3.8e-6 | 3.6e-4 |
+| Largest relative error of a branch between conductors | 5.6e-9 | 1.1e-3 |
+| Peak memory added (MiB) | 987 | 682 |
 
-**Decision:** replaced on the branch, 13 times faster for twice the memory.
+**Decision:** replaced on the branch: 14 times faster, in two thirds of the memory.
+The impedance solve before it peaks at 1323 MiB and keeps 366 of them for its
+solutions, so on this board the division stays below the peak that was there.
 The largest relative error is on the weakest branch, 2.7e-5 of the
 conductors' own capacitances. The loss is first order in the charges and
 loses the most.
@@ -1494,10 +1496,17 @@ loses the most.
   charge.
 - **When to stop.** Each step gives what it adds to the matrix; the last two
   are continued as a geometric series. The residual says little here: it is
-  1.1e-3 when the matrix is within 1.4e-6.
+  1.0e-3 when the matrix is within 1.3e-6.
 - **Convolution.** The C++ core's operator of the inductance, with the
   potential's kernels for both of its axes; SciPy's transforms where the core
   is not built.
+- **Memory.** Memory is measured in a process of its own for each solve; a second
+  solve in one process finds the pages of the first and shows less. The block
+  is five arrays of a column per distribution, worked on in place. The
+  operator takes four columns at a time (all 35 at once cost more memory in
+  spectra than the block itself), the preconditioner is kept and applied in
+  single precision, and the loss is applied after the iteration's own arrays
+  are gone.
 - **Measured, not adopted.** Solving the finer grid for the conductors only
   and carrying its edge charges over to the pads by their weights leaves the
   matrix between pads further off than the mesh's cells alone. The coarser

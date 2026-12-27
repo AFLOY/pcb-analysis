@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import multiprocessing
 import platform
 import subprocess
 import sys
@@ -193,9 +194,9 @@ def impedance(threads: int) -> dict:
     settings = {"maximum_filaments": 1, "relative_tolerance": 1e-6}
     with thread_budget_scope(threads):
         started = time.perf_counter()
-        copper = solve_port_impedance_problem(_board_problem(), settings, keep_solutions=True)
+        copper, memory = _peak(lambda: solve_port_impedance_problem(_board_problem(), settings, keep_solutions=True))
         seconds = time.perf_counter() - started
-        print(f"impedance {seconds:.1f} s", flush=True)
+        print(f"impedance {seconds:.1f} s", memory, flush=True)
         divided = {}
         for name, options in (("cell", {"capacitance_extrapolate": False}), ("extrapolated", {})):
             results = [solve_port_capacitance_problem(_board_problem(), options, impedance=copper) for _ in range(5)]
@@ -208,7 +209,7 @@ def impedance(threads: int) -> dict:
                 "smallest_eigenvalue_over_largest": float(np.divide(*np.linalg.eigvalsh(matrix.c_f)[[1, -1]])),
             }
             print(name, divided[name], flush=True)
-    return {"seconds": seconds, "ports": len(copper.ports), "frequency_hz": BOARD_HZ, "settings": settings, "divided": divided}
+    return {"seconds": seconds, **memory, "ports": len(copper.ports), "frequency_hz": BOARD_HZ, "settings": settings, "divided": divided}
 
 
 def _former_capacitance_matrix():
@@ -225,16 +226,34 @@ def _memory(key: str) -> int:
     return next(int(line.split()[1]) * 1024 for line in Path("/proc/self/status").read_text().splitlines() if line.startswith(key))
 
 
-def _solver_run(solve, runs: int):
+def _peak(solve):
+    """What ``solve`` returns, and the memory it added at its peak and kept, in MiB: right for a process's first solve
+    alone, as a later one finds the pages of those before it."""
+    Path("/proc/self/clear_refs").write_text("5")                     # the peak starts over
+    before = _memory("VmRSS")
+    result = solve()
+    return result, {"peak_memory_mib": (_memory("VmHWM") - before) / 2**20, "kept_memory_mib": (_memory("VmRSS") - before) / 2**20}
+
+
+def _one_solver(name: str, tolerance: float, runs: int, threads: int, names: list[str], potentials: np.ndarray):
+    """One solver in a process of its own: its first run for the memory, all of them for the time."""
+    problem = _board_problem()
+    mesh = port_capacitance_contract._conductor_mesh(problem)
+    solve = _former_capacitance_matrix() if name == "former" else capacitance_matrix
     seconds = []
-    for _ in range(runs):
-        Path("/proc/self/clear_refs").write_text("5")                 # the peak starts over
-        before, started = _memory("VmRSS"), time.perf_counter()
-        matrix = solve()
+
+    def run():
+        started = time.perf_counter()
+        matrix = solve(mesh, problem.dielectric, tolerance=tolerance, potentials=potentials, names=names, extrapolate=True)
         seconds.append(time.perf_counter() - started)
-        peak = _memory("VmHWM") - before
-    return matrix, {"seconds": float(np.median(seconds)), "runs": seconds, "iterations": matrix.iterations,
-                    "residual": matrix.residual, "peak_memory_mib": peak / 2**20}
+        return matrix
+
+    with thread_budget_scope(threads):
+        matrix, memory = _peak(run)
+        for _ in range(runs - 1):
+            run()
+    return matrix.c_f, matrix.loss_f, {"seconds": float(np.median(seconds)), "runs": seconds, "iterations": matrix.iterations,
+                                       "residual": matrix.residual, "peak_memory_mib": memory["peak_memory_mib"]}
 
 
 def solver(threads: int) -> dict:
@@ -244,25 +263,23 @@ def solver(threads: int) -> dict:
         base = port_capacitance_contract._conductor_mesh(problem)
         conductors = port_capacitance_contract._name_conductors(problem, base)
         mesh, names, potentials, of, _ = port_capacitance_contract._pad_distributions(problem, copper, base, conductors)
-        options = dict(potentials=potentials, names=names, extrapolate=True)
-        former = _former_capacitance_matrix()
-        matrices, out = {}, {"former_commit": FORMER, "distributions": len(names), "nodes": int(mesh.node_count)}
-        for name, solve, runs in (
-            ("now", lambda: capacitance_matrix(mesh, problem.dielectric, tolerance=1e-5, **options), 5),
-            ("former", lambda: former(mesh, problem.dielectric, tolerance=1e-5, **options), 1),
-            ("converged", lambda: capacitance_matrix(mesh, problem.dielectric, tolerance=1e-11, **options), 1),
-        ):
-            matrices[name], out[name] = _solver_run(solve, runs)
-            print(name, out[name], flush=True)
+    # the same nodes in the order of a mesh the other processes can build
+    potentials = potentials[[mesh.node_index[key] for key in base.node_index]]
+    matrices, out = {}, {"former_commit": FORMER, "distributions": len(names), "nodes": int(mesh.node_count)}
+    for name, tolerance, runs in (("now", 1e-5, 5), ("former", 1e-5, 1), ("converged", 1e-11, 1)):
+        with multiprocessing.get_context("spawn").Pool(1) as process:
+            c_f, loss_f, out[name] = process.apply(_one_solver, (name, tolerance, runs, threads, list(names), potentials))
+        matrices[name] = {"c_f": c_f, "loss_f": loss_f}
+        print(name, out[name], flush=True)
     gather = (np.asarray(of)[:, None] == np.arange(len(conductors))).astype(float)
     truth = matrices["converged"]
     for name in ("now", "former"):
         error = out[name]["against_converged"] = {}
         for kind in ("c_f", "loss_f"):
-            want, got = getattr(truth, kind), getattr(matrices[name], kind)
+            want, got = truth[kind], matrices[name][kind]
             size = np.sqrt(np.diag(want))
             error[kind] = {"largest_over_sqrt_of_diagonal": float((np.abs(got - want) / np.outer(size, size)).max())}
-        want, got = gather.T @ truth.c_f @ gather, gather.T @ matrices[name].c_f @ gather
+        want, got = gather.T @ truth["c_f"] @ gather, gather.T @ matrices[name]["c_f"] @ gather
         size = np.sqrt(np.diag(want))
         error["conductors"] = [
             {"branch": f"{conductors[i].name}|{conductors[j].name}", "coupling": float(-want[i, j] / (size[i] * size[j])),
