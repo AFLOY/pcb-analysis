@@ -16,6 +16,10 @@ NGSolve (not a dependency of this package); the sheet half needs this package.  
 
     <python with ngsolve> experiments/via_capacitance_fem3d.py --part fem --case antipad --out benchmark-results/via_c_fem_antipad.json
     .venv/bin/python experiments/via_capacitance_fem3d.py --part sheet --out benchmark-results/via_c_sheet.json
+    .venv/bin/python experiments/via_capacitance_fem3d.py --part merge --merge benchmark-results/via_c_*.json --out <record>.json
+
+``merge`` takes the finite elements to their limit (the energy's error falls as one over the unknowns on these meshes;
+``fem_step`` is how far that last step goes) and states every branch against it.
 """
 from __future__ import annotations
 
@@ -236,9 +240,54 @@ def solve_sheet(name: str, pitch_mm: float, extrapolate: bool) -> dict:
             "seconds": round(time.perf_counter() - started, 2)}
 
 
+# ---------------------------------------------------------------- the two together
+
+CRITERION = 0.05                        # of the capacitance's acceptance (docs/SHEET_CAPACITANCE_RESULTS.json)
+
+
+def between_nets(c_f) -> np.ndarray:
+    """The branches of a board without net charge, in pF."""
+    c, ones = np.asarray(c_f), np.ones(len(c_f))
+    lift = np.eye(len(c)) - np.outer(ones, ones @ c) / float(ones @ c @ ones)
+    return -(lift.T @ c @ lift) * 1e12
+
+
+def merge(paths: list[Path]) -> dict:
+    parts = [json.loads(path.read_text()) for path in paths]
+    fem = {(row["case"], row["barrels"]): row for part in parts if part["part"] == "fem" for row in part["rows"]}
+    sheet = [row for part in parts if part["part"] == "sheet" for row in part["rows"]]
+    branches = []
+    for case in cases():
+        limit, step = {}, {}
+        for barrels in (True, False):
+            before, last = fem[case, barrels]["levels"][-2:]
+            a, b = between_nets(before["c_f"]), between_nets(last["c_f"])
+            limit[barrels] = b - (a - b) / (last["unknowns"] / before["unknowns"] - 1.0)
+            step[barrels] = b
+        nets = fem[case, True]["nets"]
+        for i in range(len(nets)):
+            for j in range(i + 1, len(nets)):
+                whole, foils = limit[True][i, j], limit[False][i, j]
+                branches.append({
+                    "case": case, "branch": f"{nets[i]} - {nets[j]}", "fem_pf": whole, "fem_step": step[True][i, j] / whole - 1.0,
+                    "fem_foils_only_pf": foils, "fem_foils_only_step": step[False][i, j] / foils - 1.0,
+                    "carried_by_the_barrels": 1.0 - foils / whole,
+                    "sheet": [{"pitch_mm": row["pitch_mm"], "extrapolated": row["extrapolated"], "pf": between_nets(row["c_f"])[i, j],
+                               "error": between_nets(row["c_f"])[i, j] / whole - 1.0,
+                               "error_of_the_grid": between_nets(row["c_f"])[i, j] / foils - 1.0}
+                              for row in sheet if row["case"] == case]})
+    finest = {b["case"] + ", " + b["branch"]: next(r for r in reversed(b["sheet"]) if r["extrapolated"])["error"] for b in branches}
+    return {"benchmark": "the capacitance around vias: sheet_capacitance against a 3D electrostatic FEM",
+            "environment": {part["part"]: part["environment"] for part in parts}, "measured_utc": sorted({p["measured_utc"] for p in parts}),
+            "branches": branches, "criterion": CRITERION,
+            "error_on_the_finest_cells": finest, "within_the_criterion": {k: bool(abs(v) <= CRITERION) for k, v in finest.items()},
+            "fem_levels": [{**row, "levels": [{k: v for k, v in level.items() if k != "seconds"} for level in row["levels"]]} for row in fem.values()]}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--part", choices=("fem", "sheet"), required=True)
+    parser.add_argument("--part", choices=("fem", "sheet", "merge"), required=True)
+    parser.add_argument("--merge", type=Path, nargs="+", default=[], help="the parts' outputs")
     parser.add_argument("--case", choices=tuple(cases()), nargs="+", default=list(cases()))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--order", type=int, default=2)
@@ -249,6 +298,10 @@ def main() -> None:
     parser.add_argument("--foils-only", type=int, choices=(0, 1), help="one of the two finite-element solves alone")
     parser.add_argument("--pitch-mm", type=float, nargs="+", default=[0.2, 0.1, 0.05])
     args = parser.parse_args()
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    if args.part == "merge":
+        args.out.write_text(json.dumps(merge(args.merge), indent=1) + "\n")
+        return
     if args.part == "fem":
         import ngsolve
 
@@ -259,7 +312,6 @@ def main() -> None:
     else:
         rows = [solve_sheet(name, pitch, extrapolate) for name in args.case for pitch in args.pitch_mm for extrapolate in (False, True)]
         versions = {"scipy": __import__("scipy").__version__}
-    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps({
         "part": args.part, "measured_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "environment": {"platform": platform.platform(), "python": platform.python_version(), "numpy": np.__version__,
