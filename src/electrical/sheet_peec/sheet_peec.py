@@ -269,14 +269,15 @@ class SheetMesh:
 
         Every branch joining the same two layers spans the same height, so a
         level is the unit the vertical inductance operator is built per.  The
-        order is the one branches are indexed in.
+        order is the one branches are indexed in.  Read once off the branches
+        and kept: every product of the Krylov iteration asks for it, and a
+        0.1 mm board with face sheets has hundreds of thousands of them.
         """
-        seen: list[tuple[int, int]] = []
-        for via in self.via_branches:
-            key = (via.lower_layer, via.upper_layer)
-            if key not in seen:
-                seen.append(key)
-        return tuple(seen)
+        cached = self.__dict__.get("_vertical_levels")
+        if cached is None:
+            cached = tuple(dict.fromkeys((via.lower_layer, via.upper_layer) for via in self.via_branches))
+            self.__dict__["_vertical_levels"] = cached
+        return cached
 
     @property
     def is_uniform(self) -> bool:
