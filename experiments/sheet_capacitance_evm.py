@@ -39,7 +39,7 @@ sys.path.insert(0, str(ROOT))
 
 from electrical.port_network import BoardNetwork, CurrentSource, Part, SeriesRLC  # noqa: E402
 from electrical.sheet_peec import (  # noqa: E402
-    BoardDielectric, PortImpedanceProblem, port_capacitance_contract, sheet_capacitance, sheet_peec, solve_port_capacitance_problem,
+    PortImpedanceProblem, port_capacitance_contract, sheet_capacitance, sheet_peec, solve_port_capacitance_problem,
     solve_port_impedance_problem,
 )
 from electrical.threads import thread_budget_scope  # noqa: E402
@@ -187,7 +187,7 @@ def _problem(board, cell, frequencies, *, reach=0.25, ports=None, permittivity=N
                                        "resistance_ohm": COPPER_OHM_M * (height[a] - height[b]) * 1e-3 / area} for a, b in zip(LAYERS, LAYERS[1:])]})
     cells = lambda mask: [{"x": int(c), "y": int(r)} for r, c in zip(*np.nonzero(mask))]  # noqa: E731
     ports = [n for n in PADS if n not in REFERENCE.values()] if ports is None else ports
-    laminate = dielectric_from_kicad_stackup(entries).as_mapping()
+    laminate = dielectric_from_kicad_stackup(entries)
     return {
         "schema": "port-impedance-problem/v1", "name": "LM5145EVM-HD-20A hot loop",
         "grid": {"rows": rows, "columns": cols, "pitch_mm": cell},
@@ -197,7 +197,7 @@ def _problem(board, cell, frequencies, *, reach=0.25, ports=None, permittivity=N
         "vertical_connections": tube, "frequencies_hz": list(frequencies),
         "pads": [{"name": n, "part": PADS[n][0], "net": PADS[n][2], "cells": [dict(q, layer=LAYERS[k]) for q in cells(m)]} for n, (k, m) in pads.items()],
         "ports": [{"pad": n, "reference": REFERENCE[PADS[n][2]]} for n in ports],
-        "dielectric": laminate if permittivity is None else dict(laminate, relative_permittivity=permittivity),
+        "dielectric": laminate.as_mapping() if permittivity is None else {"relative_permittivity": permittivity, "loss_tangent": laminate.loss_tangent},
     }
 
 
@@ -263,8 +263,9 @@ def ring(board, cell, threads):
     with thread_budget_scope(threads):
         copper, solve = _solve(problem, relative_tolerance=1e-6, maximum_iterations=5)
         solved, seconds = {"none": None}, {}
-        # the slab takes one permittivity: the stackup's mean, and the outer cores' that SW and VIN face PGND across
-        for name, eps, given in (("divided", None, copper), ("reference", None, None), ("divided, core permittivity", 4.8, copper)):
+        # the cores and the prepreg as they lie, and as one material of their mean
+        mean = dielectric_from_kicad_stackup(read_kicad_stackup(board.path)).relative_permittivity
+        for name, eps, given in (("divided", None, copper), ("reference", None, None), ("divided, mean permittivity", mean, copper)):
             began = time.perf_counter()
             solved[name] = solve_port_capacitance_problem(_problem(board, cell, RING_HZ, permittivity=eps), impedance=given)
             seconds[name] = time.perf_counter() - began
@@ -305,10 +306,9 @@ def direct(board, cell, threads):
                 back = mesh.gather_vertical(field[2], row)
                 inductance[k] = (row if back is None else back).real
         inductance = (inductance + inductance.T) / 2
-        d = problem["dielectric"]
-        slab = BoardDielectric.between_outer_copper(mesh.stackup, d["relative_permittivity"], d["loss_tangent"])
-        barrels = port_capacitance_contract._barrels(PortImpedanceProblem.from_mapping(problem))
-        c = sheet_capacitance.capacitance_matrix(mesh, slab, potentials=np.eye(n), tolerance=1e-8, barrels=barrels).c_f     # node by node
+        stated = PortImpedanceProblem.from_mapping(problem)
+        barrels = port_capacitance_contract._barrels(stated)
+        c = sheet_capacitance.capacitance_matrix(mesh, stated.dielectric, potentials=np.eye(n), tolerance=1e-8, barrels=barrels).c_f     # node by node
         names = [q["name"] for q in problem["pads"]]
         at, count = names.index, len(names)
         layer = {k.name.split("#")[0]: i for i, k in enumerate(mesh.stackup.layers)}

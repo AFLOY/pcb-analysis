@@ -1,12 +1,13 @@
 """The capacitance around vias: ``sheet_capacitance`` against a 3D electrostatic finite-element solve.
 
-The sheet model puts charge on the foils' faces and on the walls of the via barrels it is given.  Four pieces of
-board (:func:`cases`), each solved four ways:
+The sheet model puts charge on the foils' faces and on the walls of the via barrels it is given.  Pieces of board
+(:func:`cases`), four in one dielectric and three between a prepreg and two cores, each solved four ways:
 
 - the FEM with the barrels: the reference;
 - the FEM without them, every net still at one potential.  The difference of the two is what the barrels carry;
 - the sheet model, at several cells, with the barrels' walls and without them: the first is held against the first,
-  the second against the second, where the difference is the grid's.
+  the second against the second, where the difference is the grid's.  Between cores and a prepreg also with their
+  permittivities averaged.
 
 Compared are the branches between the nets of a board without net charge (``SheetCapacitance.isolated``).
 
@@ -37,12 +38,22 @@ import numpy as np
 
 EPS0 = 8.8541878128e-12
 EPS = 4.3
-HALF = 3.0                              # the board is 6 x 6 mm; all lengths here in mm
+HALF = 3.0                              # a board is 6 x 6 mm where its case does not say; all lengths here in mm
 PAD, BARREL, ANTIPAD, TRACE = 0.3, 0.15, 0.5, 0.3
 STACKS = {                              # (layer, lower face, thickness), the slab between the outer foils' inner faces
     "four": ((("F", 1.57, 0.035), ("In1", 1.335, 0.035), ("In2", 0.2, 0.035), ("B", -0.035, 0.035)), (0.0, 1.57)),
     "two": ((("F", 1.41224, 0.07112), ("B", -0.07112, 0.07112)), (0.0, 1.41224)),
+    # the LM5145EVM-HD-20A's: thin cores outside, whose copper the prepreg between them flows around
+    "power": ((("F", 1.41224, 0.07112), ("In1", 1.18872, 0.07112), ("In2", 0.1524, 0.07112), ("B", -0.07112, 0.07112)), (0.0, 1.41224)),
 }
+LAMINATES = {                           # (permittivity, thickness) from the bottom up; EPS throughout where there is none
+    "power": ((4.8, 0.1524), (4.2, 1.10744), (4.8, 0.1524)),
+}
+
+
+def laminate(stack: str) -> tuple[tuple[float, float], ...]:
+    bottom, top = STACKS[stack][1]
+    return LAMINATES.get(stack, ((EPS, top - bottom),))
 
 
 def box(x0, y0, x1, y1):
@@ -82,6 +93,19 @@ def cases() -> dict[str, dict]:
     out["supply_array"] = dict(stack="four", vias={"VIN": supply, "GND": ground}, copper={
         "VIN": {"F": plane(*ground), "In2": plane(*ground)},
         "GND": {"In1": plane(*supply), "B": plane(*supply)}}, joins={})
+    # the first and the last on the evaluation board's stackup, whose cores and prepreg differ
+    out["antipad_layered"] = dict(out["antipad"], stack="power", copper={k: dict(v) for k, v in out["antipad"]["copper"].items()})
+    out["supply_layered"] = dict(out["supply_array"], stack="power", copper={k: dict(v) for k, v in out["supply_array"]["copper"].items()})
+    # a power stage of 12 x 12 mm: input, switched node and ground, each on several layers and joined by arrays
+    vin = [(x, y) for x in (-4.5, -3.3, -2.1) for y in (-1.2, 0.0, 1.2)]
+    sw, gnd = [(4.0, -4.0), (4.0, -2.0)], [(3.5, 3.5), (5.0, 3.5), (3.5, 5.0), (5.0, 5.0), (-5.0, -4.5)]
+    clear = lambda *at: [disc(x, y, ANTIPAD) for x, y in at]  # noqa: E731
+    out["power_stage"] = dict(stack="power", half=6.0, vias={"VIN": vin, "SW": sw, "GND": gnd}, copper={
+        "VIN": {"F": ([box(-6, -6, -0.2, 6)], clear(gnd[-1])), "In2": ([box(-6, -6, 2.0, 6)], clear(gnd[-1]))},
+        "SW": {"F": ([box(0.2, -6, 6, 2.0)], []), "B": ([box(2.8, -5.2, 5.2, -0.8)], [])},
+        "GND": {"F": ([box(0.2, 2.4, 6, 6), disc(*gnd[-1], PAD)], []), "In1": ([box(-6, -6, 6, 6)], clear(*vin, *sw)),
+                "In2": ([box(2.4, -6, 6, 6), disc(*gnd[-1], PAD)], clear(*sw)),
+                "B": ([box(-6, -6, 6, 6)], [*clear(*vin), box(2.4, -5.6, 5.6, -0.4)])}}, joins={})
     # the ends of a through barrel carry a pad on the layers its net has no copper on
     for case in out.values():
         for net, at in case["vias"].items():
@@ -128,18 +152,25 @@ def solve_fem(name: str, barrels: bool, order: int, levels: int, unknowns: int, 
     space = Box(Pnt(-far_mm, -far_mm, -far_mm), Pnt(far_mm, far_mm, far_mm))
     space.faces.name = "far"
     # the laminate ends with the copper of a board this size; the sheet model's slab has no end
-    slab = Box(Pnt(-far_mm, -far_mm, bottom), Pnt(far_mm, far_mm, top))
-    air = space - slab
-    for side in (X, Y):                 # its sides alone: its faces are where the outer foils lie
-        slab.faces.Min(side).name = slab.faces.Max(side).name = "far"
+    slabs, air, z = [], space - Box(Pnt(-far_mm, -far_mm, bottom), Pnt(far_mm, far_mm, top)), bottom
+    plies = laminate(case["stack"])
+    for index, (_, thick) in enumerate(plies):
+        end = top if index + 1 == len(plies) else z + thick
+        slab = Box(Pnt(-far_mm, -far_mm, z), Pnt(far_mm, far_mm, end))
+        for side in (X, Y):             # its sides alone: its faces are where the outer foils lie
+            slab.faces.Min(side).name = slab.faces.Max(side).name = "far"
+        for shape in copper.values():
+            slab = slab - shape
+        slab.mat(f"ply{index}")
+        slabs.append(slab)
+        z = end
     for shape in copper.values():
-        slab, air = slab - shape, air - shape
-    slab.mat("slab")
+        air = air - shape
     air.mat("air")
     started = time.perf_counter()
-    mesh = ng.Mesh(OCCGeometry(Glue([slab, air])).GenerateMesh(maxh=far_mm / 4, grading=0.35))
+    mesh = ng.Mesh(OCCGeometry(Glue([*slabs, air])).GenerateMesh(maxh=far_mm / 4, grading=0.35))
     mesh.Curve(order)
-    eps = mesh.MaterialCF({"slab": EPS, "air": 1.0})
+    eps = mesh.MaterialCF({"air": 1.0, **{f"ply{index}": value for index, (value, _) in enumerate(plies)}})
     nets, rows = list(copper), []
     with ng.TaskManager():
         for level in range(levels):
@@ -187,16 +218,18 @@ def solve_fem(name: str, barrels: bool, order: int, levels: int, unknowns: int, 
 
 # ---------------------------------------------------------------- the sheet model
 
-def solve_sheet(name: str, pitch_mm: float, extrapolate: bool, walls: bool = True) -> dict:
+def solve_sheet(name: str, pitch_mm: float, extrapolate: bool, walls: bool = True, averaged: bool = False) -> dict:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from electrical.sheet_peec import BoardDielectric, SheetLayer, SheetMesh, SheetStackup, ViaBarrel, ViaBranch, capacitance_matrix
+    from electrical.sheet_peec import (
+        BoardDielectric, DielectricLayer, SheetLayer, SheetMesh, SheetStackup, ViaBarrel, ViaBranch, capacitance_matrix)
     from electrical.sheet_peec.sheet_capacitance import conductor_labels
 
     case = cases()[name]
     layers, (bottom, top) = STACKS[case["stack"]]
-    count = int(round(2 * HALF / pitch_mm))
+    half = case.get("half", HALF)
+    count = int(round(2 * half / pitch_mm))
     samples = 8
-    at = -HALF + (np.arange(count * samples) + 0.5) * pitch_mm / samples
+    at = -half + (np.arange(count * samples) + 0.5) * pitch_mm / samples
     x, y = np.meshgrid(at, at)
 
     def covered(prims) -> np.ndarray:
@@ -221,11 +254,11 @@ def solve_sheet(name: str, pitch_mm: float, extrapolate: bool, walls: bool = Tru
     vias, barrels = [], []
     for index, net in enumerate(nets):
         for vx, vy in [*case["vias"].get(net, ()), *case["joins"].get(net, ())]:
-            row, col = (min(int((v + HALF) / pitch_mm), count - 1) for v in (vy, vx))
+            row, col = (min(int((v + half) / pitch_mm), count - 1) for v in (vy, vx))
             on = [k for k in range(len(layers)) if owner[k, row, col] == index]
             vias += [ViaBranch(row, col, lower, upper, 1e-3) for upper, lower in zip(on, on[1:])]
             if walls and (vx, vy) in case["vias"].get(net, ()):
-                barrels += [ViaBarrel(row, col, names[lower], names[upper], BARREL * 1e-3, (vx + HALF) * 1e-3, (vy + HALF) * 1e-3)
+                barrels += [ViaBarrel(row, col, names[lower], names[upper], BARREL * 1e-3, (vx + half) * 1e-3, (vy + half) * 1e-3)
                             for upper, lower in zip(on, on[1:])]
     stackup = SheetStackup(tuple(SheetLayer(layer, (z + t / 2) * 1e-3, t * 1e-3, 1.724e-8) for layer, z, t in layers))
     mesh = SheetMesh((count, count), pitch_mm * 1e-3, stackup, occupancy, vias=tuple(vias))
@@ -236,9 +269,12 @@ def solve_sheet(name: str, pitch_mm: float, extrapolate: bool, walls: bool = Tru
     if pieces != len(nets):
         raise SystemExit(f"{name}: {pieces} pieces of copper for {len(nets)} nets at {pitch_mm} mm")
     started = time.perf_counter()
-    result = capacitance_matrix(mesh, BoardDielectric(EPS, 0.0, bottom * 1e-3, top * 1e-3), extrapolate=extrapolate, barrels=barrels)
+    dielectric = BoardDielectric.of_layers([DielectricLayer(eps, 0.0, thick * 1e-3) for eps, thick in laminate(case["stack"])], bottom * 1e-3)
+    if averaged:
+        dielectric = BoardDielectric(dielectric.relative_permittivity, 0.0, bottom * 1e-3, top * 1e-3)
+    result = capacitance_matrix(mesh, dielectric, extrapolate=extrapolate, barrels=barrels)
     order = [next(k for k, net in of.items() if net == wanted) for wanted in nets]
-    return {"case": name, "pitch_mm": pitch_mm, "extrapolated": extrapolate, "barrels": walls, "nets": nets, "nodes": mesh.node_count,
+    return {"case": name, "pitch_mm": pitch_mm, "extrapolated": extrapolate, "barrels": walls, "averaged": averaged, "nets": nets, "nodes": mesh.node_count,
             "c_f": result.c_f[np.ix_(order, order)].tolist(), "iterations": result.iterations,
             "seconds": round(time.perf_counter() - started, 2)}
 
