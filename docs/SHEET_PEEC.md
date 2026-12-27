@@ -725,8 +725,8 @@ their tapered answers have none to be compared with. Peak memory was 0.58 to 1.0
 earlier. Cases above 0.9x were measured again alone, five runs a side, and are judged
 by that: two at a time, solves of one matrix had differed by up to 1.27x.
 
-**Decision:** adopted, 2026-12-27. One case is outside the criteria; the owner of the repository
-accepted it, for a preconditioner that does not stall and has nothing to tune.
+**Decision:** adopted, 2026-12-27. One case on the CPU and two on CUDA are outside the criteria; the
+owner of the repository accepted them, for a preconditioner that does not stall and has nothing to tune.
 
 Against the criteria, set before the comparison (converged in every case, answers
 within 1e-6, at most 1.10x the time, 1.35x for the planes at 800 kHz, 1.05x the

@@ -353,8 +353,8 @@ def _by_device(files, seconds, accepted):
         failed = [r["case"] for r in rows if not r["passes"]]
         records[device] = {
             "measured_utc": max(p["measured_utc"] for p in here), "environment": here[0]["environment"], "cases": rows,
-            "decision": {"within_the_criteria": not failed, "failed_cases": failed,
-                         "failed_cases_not_accepted_by_the_owner": [c for c in failed if c not in accepted],
+            "decision": {"adopted": all(c in accepted for c in failed), "failed_cases": failed,
+                         "accepted_outside_the_criteria_by_the_owner": [c for c in failed if c in accepted],
                          "criteria": "the same, the memory being the device's in use at its peak"},
         }
     return records
@@ -428,6 +428,7 @@ def main():
     parser.add_argument("--backend", choices=("cpu", "cuda"), default="cpu", help="cuda: solve on the device, one case at a time")
     parser.add_argument("--cuda", nargs="+", help="with --merge: the part files of --backend cuda")
     parser.add_argument("--cuda-second", nargs="+", default=[], help="with --cuda: the files --backend cuda --remeasure wrote")
+    parser.add_argument("--accept-cuda", action="append", default=[], help="with --cuda: as --accept, for the devices")
     parser.add_argument("--cuda-memory", help="with --cuda: the device memory of a lockstep solve against its iterations, whole and tapered")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     parser.add_argument("--out", required=True)
@@ -459,7 +460,7 @@ def main():
             other = json.loads(Path(args.onemkl).read_text())
             report["onemkl_pardiso"] = {k: other[k] for k in ("measured_utc", "environment", "cases", "decision")}
         if args.cuda:
-            report["cuda"] = _by_device(args.cuda, args.cuda_second, args.accept)
+            report["cuda"] = _by_device(args.cuda, args.cuda_second, args.accept_cuda)
             if args.cuda_memory:
                 report["cuda_lockstep_memory"] = json.loads(Path(args.cuda_memory).read_text())
             report["decision"]["not_measured"] = "block on CUDA (the device path has no block preconditioner)"

@@ -6457,12 +6457,12 @@
     }
    ],
    "decision": {
-    "within_the_criteria": false,
+    "adopted": true,
     "failed_cases": [
      "plane 0.2 mm, 800 kHz",
      "boost stage, 3 ports, 1 MHz"
     ],
-    "failed_cases_not_accepted_by_the_owner": [
+    "accepted_outside_the_criteria_by_the_owner": [
      "plane 0.2 mm, 800 kHz",
      "boost stage, 3 ports, 1 MHz"
     ],
@@ -8270,12 +8270,12 @@
     }
    ],
    "decision": {
-    "within_the_criteria": false,
+    "adopted": true,
     "failed_cases": [
      "plane 0.2 mm, 800 kHz",
      "boost stage, 3 ports, 1 MHz"
     ],
-    "failed_cases_not_accepted_by_the_owner": [
+    "accepted_outside_the_criteria_by_the_owner": [
      "plane 0.2 mm, 800 kHz",
      "boost stage, 3 ports, 1 MHz"
     ],
