@@ -24,13 +24,15 @@ keep it as cheap as the inductance.
 
 The charge sits on the *faces* of the copper, not at its middle: every foil
 is two charge sheets, one at each face.  Placed at the mid-plane, 71 um foils
-0.2 mm apart lose 15 % of their capacitance.
+0.2 mm apart lose 15 % of their capacitance.  Via barrels whose radius is known
+carry charge on their walls too (:mod:`.sheet_barrel_charge`); the others only
+join their foils.
 
 What this gives is the static (Maxwell) capacitance matrix of the conductors,
 which are taken as equipotentials: no current flows here.  It holds while the
 board is short against the wavelength, and it carries no inductance.  Not
-modelled: the charge on via barrels, solder mask, and a dielectric whose
-layers differ in permittivity.  A foil's side walls carry no charge of their
+modelled: solder mask, and a dielectric whose layers differ in permittivity.
+A foil's side walls carry no charge of their
 own either; what a cell misses at an edge is mostly the crowding of the
 charge toward it, which the grid resolves to first order in the cell
 (``refinement`` and ``extrapolate`` of :func:`capacitance_matrix`).
@@ -41,7 +43,7 @@ from __future__ import annotations
 import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 import scipy.fft
@@ -55,6 +57,9 @@ from .sheet_inductance import VACUUM_PERMEABILITY
 from .sheet_operator import SheetStackup
 from .sheet_peec import SheetMesh, _conductor_of_layer
 from .sheet_ports import SheetPortImpedance
+
+if TYPE_CHECKING:
+    from .sheet_barrel_charge import BarrelCharge, ViaBarrel
 
 SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 VACUUM_PERMITTIVITY = 1.0 / (VACUUM_PERMEABILITY * SPEED_OF_LIGHT_M_PER_S**2)
@@ -138,6 +143,50 @@ class BoardDielectric:
         ordered = sorted(faces, key=lambda foil: foil.bottom_z_m)
         return cls(relative_permittivity, loss_tangent, ordered[0].top_z_m, ordered[-1].bottom_z_m)
 
+    def image_lines(
+        self, z_m: float, source_z_m: float, *, permittivity: complex | None = None, tolerance: float = IMAGE_TOLERANCE
+    ) -> list[tuple[complex, float, float]]:
+        """``(weight, sign, shift)``: seen from ``z``, a charge at ``s`` has images at the heights ``sign s + shift``.
+
+        The images of :meth:`images` as they move with the source, good for
+        every ``s`` on the same side of the slab's faces as ``source_z_m``.
+        """
+        eps = complex(self.relative_permittivity if permittivity is None else permittivity)
+        if not self.is_slab:
+            return [(1.0 / eps, 1.0, 0.0)]
+        bottom, top = float(self.bottom_z_m), float(self.top_z_m)  # type: ignore[arg-type]
+        d = top - bottom
+        k = (eps - 1.0) / (eps + 1.0)
+        touch = 1e-9 * d
+
+        def side(z: float) -> int:
+            return -1 if z < bottom - touch else 1 if z > top + touch else 0
+
+        seen, source = side(float(z_m)), side(float(source_z_m))
+        # heights over the slab's lower face, whose mirror takes s to -s; a round trip goes 2 d further
+        lines: list[tuple[complex, float, float]] = []
+        gain, far = 1.0 + 0.0j, 0.0
+        if seen == source != 0:
+            lines.append((1.0 + 0.0j, 1.0, 0.0))
+        while True:
+            if seen == source == 0:
+                lines += [(gain / eps, 1.0, far), (gain * k / eps, -1.0, -far), (gain * k / eps, -1.0, 2.0 * d + far)]
+                lines.append((gain * k * k / eps, 1.0, -far - 2.0 * d))
+            elif seen == source:
+                near, other = (2.0 * d - far, -far) if seen > 0 else (far, 2.0 * d + far)
+                lines += [(-gain * k, -1.0, near), (gain * k, -1.0, other)]
+            elif seen == -source:
+                lines.append((gain * (1.0 - k) * (1.0 + k), 1.0, -far if seen > 0 else far))
+            else:                                           # one of the two inside: the images lie away from the other
+                up = seen > source
+                lines += [(gain * (1.0 - k), 1.0, -far if up else far)]
+                lines += [(gain * (1.0 - k) * k, -1.0, -far if seen > 0 or source > 0 else 2.0 * d + far)]
+            gain *= k * k
+            far += 2.0 * d
+            if abs(gain) < tolerance:
+                break
+        return [(weight, sign, shift if sign > 0.0 else shift + 2.0 * bottom) for weight, sign, shift in lines]
+
     def images(
         self, z_m: float, source_z_m: float, *, permittivity: complex | None = None, tolerance: float = IMAGE_TOLERANCE
     ) -> tuple[np.ndarray, np.ndarray]:
@@ -151,46 +200,12 @@ class BoardDielectric:
         dielectric's own (a complex one gives complex weights).
         """
         eps = complex(self.relative_permittivity if permittivity is None else permittivity)
+        lines = self.image_lines(z_m, source_z_m, permittivity=eps, tolerance=tolerance)
         if not self.is_slab:
-            return np.array([1.0 / eps]), np.array([abs(float(z_m) - float(source_z_m))])
-        bottom, top = float(self.bottom_z_m), float(self.top_z_m)  # type: ignore[arg-type]
-        d = top - bottom
-        k = (eps - 1.0) / (eps + 1.0)
-        touch = 1e-9 * d
-        low, high = sorted((float(z_m), float(source_z_m)))
-
-        def side(z: float) -> int:
-            return -1 if z < bottom - touch else 1 if z > top + touch else 0
-
-        sides = (side(low), side(high))
-        if sides == (0, 0):
-            u, v = min(max(low - bottom, 0.0), d), min(max(high - bottom, 0.0), d)
-            first = [(1.0 / eps, v - u), (k / eps, u + v), (k / eps, 2.0 * d - u - v), (k * k / eps, 2.0 * d - (v - u))]
-            single = []
-        elif sides == (0, 1):
-            v, w = min(max(low - bottom, 0.0), d), high - top
-            first = [(1.0 - k, w + d - v), ((1.0 - k) * k, w + d + v)]
-            single = []
-        elif sides == (-1, 0):
-            v, w = min(max(high - bottom, 0.0), d), bottom - low
-            first = [(1.0 - k, w + v), ((1.0 - k) * k, w + 2.0 * d - v)]
-            single = []
-        elif sides == (-1, 1):
-            first = [((1.0 - k) * (1.0 + k), high - low)]
-            single = []
-        else:                                               # both on one side, outside
-            total = (low - top) + (high - top) if sides == (1, 1) else (bottom - low) + (bottom - high)
-            first = [(-k, total), (k, total + 2.0 * d)]
-            single = [(1.0 + 0.0j, high - low)]
-        weights, heights = [w for w, _ in single], [h for _, h in single]
-        gain, trip = 1.0 + 0.0j, 0
-        while True:
-            weights += [w * gain for w, _ in first]
-            heights += [h + 2.0 * d * trip for _, h in first]
-            gain *= k * k
-            trip += 1
-            if abs(gain) < tolerance:
-                break
+            return np.array([weight for weight, _, _ in lines]), np.array([abs(float(z_m) - float(source_z_m))])
+        d = float(self.top_z_m) - float(self.bottom_z_m)  # type: ignore[arg-type]
+        weights = [weight for weight, _, _ in lines]
+        heights = [abs(float(z_m) - (sign * float(source_z_m) + shift)) for _, sign, shift in lines]
         merged: dict[float, complex] = {}
         for weight, height in zip(weights, heights):
             key = round(height / d, 12) * d
@@ -680,6 +695,7 @@ def capacitance_matrix(
     extrapolate: bool = False,
     potentials: np.ndarray | None = None,
     names: Sequence[str] | None = None,
+    barrels: "Sequence[ViaBarrel] | None" = None,
 ) -> SheetCapacitance:
     """The static capacitance matrix of every piece of copper in ``mesh``.
 
@@ -701,7 +717,14 @@ def capacitance_matrix(
     toward the copper's edges as the inverse root of the distance, which costs
     a uniform grid an error of the order of the cell.  The coarser charges
     start the finer solve.
+
+    ``barrels`` are the via barrels whose walls carry charge
+    (:mod:`.sheet_barrel_charge`): by default those the mesh's via branches
+    state a radius for, and none with ``()``.  With ``keep_charge`` their
+    segments' charges follow the cells'.
     """
+    from .sheet_barrel_charge import barrels_of_mesh
+
     if mesh.pitch_m is None or not mesh.is_uniform:
         raise ValueError("the capacitance needs a uniform grid")
     refinement = int(refinement)
@@ -719,7 +742,8 @@ def capacitance_matrix(
     names = tuple(f"distribution{k}" for k in range(potentials.shape[1])) if names is None else tuple(str(n) for n in names)
     if len(names) != potentials.shape[1] or len(set(names)) != len(names):
         raise ValueError("every distribution needs a name of its own")
-    options = dict(tolerance=tolerance, max_iterations=max_iterations, node_conductor=labels)
+    barrels = barrels_of_mesh(mesh) if barrels is None else tuple(barrels)
+    options = dict(tolerance=tolerance, max_iterations=max_iterations, node_conductor=labels, barrels=barrels)
     with ThreadPoolExecutor(thread_budget()) as pool:
         result = _solved(mesh, dielectric, refinement, operator, potentials, names, None, pool, **options)
         if extrapolate:
@@ -743,13 +767,13 @@ def _halved(charge: np.ndarray, mesh: SheetMesh, refinement: int) -> np.ndarray:
     sheet, row, col = ChargeCells.of_mesh(mesh, 2 * refinement).cells.T
     finer = charge[at[sheet, row // 2, col // 2]]
     finer *= 0.25
-    return finer
+    return np.concatenate([finer, charge[len(places.cells) :]])     # the barrels' segments are the same on any grid
 
 
 def _solved(
     mesh: SheetMesh, dielectric: BoardDielectric, refinement: int, operator: SheetPotentialOperator | None,
     potentials: np.ndarray, names: tuple[str, ...], start: np.ndarray | None, pool: ThreadPoolExecutor,
-    *, tolerance: float, max_iterations: int, node_conductor: np.ndarray,
+    *, tolerance: float, max_iterations: int, node_conductor: np.ndarray, barrels: "Sequence[ViaBarrel]",
 ) -> SheetCapacitance:
     """The matrix on one grid, with its charges, from ``start`` (written over) or from no charge."""
     places = ChargeCells.of_mesh(mesh, refinement)
@@ -759,9 +783,15 @@ def _solved(
         operator = SheetPotentialOperator(shape, mesh.pitch_m / refinement, places.sheet_z_m, dielectric)
     elif operator.shape != shape or operator.sheet_z_m != places.sheet_z_m or operator.dielectric != dielectric:
         raise ValueError("the potential operator is not of this mesh and dielectric")
-    cells = _ChargeSolve(operator, places, pool)
+    walls = None
+    if barrels:
+        from .sheet_barrel_charge import BarrelCharge, BarrelSegments
+
+        segments = BarrelSegments.of(mesh, barrels, places.sheet_z_m, dielectric)
+        walls = BarrelCharge(operator, places.cells, segments, pool) if len(segments) else None
+    cells = _ChargeSolve(operator, places, pool, walls)
     count = potentials.shape[1]
-    charge = np.zeros((len(places.cells), count)) if start is None else start
+    charge = np.zeros((len(cells.node), count)) if start is None else start
     rest = np.empty_like(charge)
     iterations = 0
     for first in range(0, count, _BLOCK_COLUMNS):
@@ -786,18 +816,28 @@ def _solved(
 
 
 class _ChargeSolve:
-    """``P q = v`` over one set of charge cells, a column per distribution of the nodes' potentials."""
+    """``P q = v`` over one set of charge cells and, after them, the segments of the ``walls`` of via barrels:
+    a column per distribution of the nodes' potentials."""
 
-    def __init__(self, operator: SheetPotentialOperator, places: ChargeCells, pool: ThreadPoolExecutor) -> None:
-        self.operator, self.node, self.pool = operator, places.node, pool
+    def __init__(
+        self, operator: SheetPotentialOperator, places: ChargeCells, pool: ThreadPoolExecutor, walls: "BarrelCharge | None" = None
+    ) -> None:
+        self.operator, self.pool, self.walls = operator, pool, walls
+        self.node = places.node if walls is None else np.concatenate([places.node, walls.segments.node])
         sheet, row, col = places.cells.T
         self.flat = (sheet * operator.shape[0] + row) * operator.shape[1] + col
-        self.stretches = _stretches(len(self.flat))
+        self.stretches = _stretches(len(self.node))
         self.moved = _stretches(len(self.flat), _MOVED)
         # single precision, for half the memory to read; a factor on all of it changes no step and keeps it off the
         # small end of the range
         factor = operator.near_factor(places.cells)
-        factor = sp.csr_matrix(((factor.data / np.abs(factor.data).max()).astype(np.float32), factor.indices, factor.indptr), factor.shape)
+        largest, data, indices, indptr = np.abs(factor.data).max(), factor.data, factor.indices, factor.indptr
+        data = (data / largest).astype(np.float32)
+        if walls is not None:                                   # their rows below the cells'
+            rows = walls.near_factor()
+            data = np.concatenate([data, (rows.data / largest).astype(np.float32)])
+            indices, indptr = np.concatenate([indices, rows.indices]), np.concatenate([indptr, indptr[-1] + rows.indptr[1:]])
+        factor = sp.csr_matrix((data, indices, indptr), shape=(len(self.node),) * 2)
         self.factor = [factor[part] for part in self.stretches]
         factor = factor.T.tocsr()
         self.transposed = [factor[part] for part in self.stretches]
@@ -834,7 +874,8 @@ class _ChargeSolve:
         """The potentials of the cells, a few columns at a time."""
         out = np.empty_like(charge) if out is None else out
         grid = np.zeros((min(charge.shape[1], _APPLIED_COLUMNS), len(self.operator), *self.operator.shape))
-        flat = grid.reshape(len(grid), -1)                  # off the copper it stays zero
+        flat = grid.reshape(len(grid), -1)                  # off the copper it stays zero, but for the walls' places
+        walls, cells = self.walls, len(self.flat)
         for first in range(0, charge.shape[1], _APPLIED_COLUMNS):
             columns = slice(first, first + _APPLIED_COLUMNS)
             count = charge[:1, columns].shape[1]
@@ -844,7 +885,11 @@ class _ChargeSolve:
                 for j in range(count):
                     flat[j][at] = some[:, j]
 
+            if walls is not None:
+                flat[:, walls.touched] = 0.0
             list(self.pool.map(scatter, self.moved))
+            if walls is not None:
+                flat[:count, walls.touched] += (walls.spread @ charge[cells:, columns]).T
             fields = [field.reshape(-1) for field in self.operator._fields(grid[:count], lossy=lossy)]
 
             def gather(part: slice) -> None:
@@ -853,6 +898,10 @@ class _ChargeSolve:
                     some[:, j] = fields[j][at]
 
             list(self.pool.map(gather, self.moved))
+            if walls is not None:
+                out[cells:, columns] = walls.gathered @ np.stack([field[walls.touched] for field in fields], axis=1)
+        if walls is not None:
+            walls.add(charge, out, lossy=lossy)
         return out
 
     def precondition(self, residual: np.ndarray, out: np.ndarray) -> np.ndarray:

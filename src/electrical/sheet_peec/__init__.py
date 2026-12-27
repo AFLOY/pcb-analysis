@@ -54,6 +54,7 @@ from .port_impedance_contract import (
     ProblemPad,
     solve_port_impedance_problem,
 )
+from .sheet_barrel_charge import ViaBarrel
 from .sheet_capacitance import (
     BoardDielectric,
     SheetCapacitance,
@@ -117,6 +118,7 @@ __all__ = [
     "SheetSolution",
     "SheetStackup",
     "Terminal",
+    "ViaBarrel",
     "ViaBranch",
     "build_kernel",
     "build_current_field_sheet_inputs",

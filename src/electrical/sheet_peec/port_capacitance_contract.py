@@ -26,6 +26,12 @@ between all the pads by the potentials that solve found
 to first order in it.  Either way the board has to be short against the
 wavelength.
 
+A vertical connection that states its barrel (``barrel``, or
+``resistance_barrel`` on the cells its wall was laid on) has charge on its
+wall (:mod:`~electrical.sheet_peec.sheet_barrel_charge`); one that does not
+only joins its foils.  Either ends at the last foil it is said to join, not
+at the board's surface.
+
 Copper that carries no port is left floating without net charge; it hands the
 field on between its neighbours.  The capacitance does not depend on
 frequency.  A cell the copper covers in part (``copper_faces_by_layer``)
@@ -34,6 +40,7 @@ counts as covered.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping
@@ -43,6 +50,7 @@ import numpy as np
 from electrical.port_network import DielectricCapacitance, Part
 
 from .port_impedance_contract import PortImpedanceProblem, PortImpedanceResult, _port_pads
+from .sheet_barrel_charge import ViaBarrel
 from .sheet_capacitance import SheetCapacitance, capacitance_matrix, conductor_labels, pad_weights
 from .sheet_operator import SheetLayer, SheetStackup
 from .sheet_peec import SheetMesh, ViaBranch, _conductor_of_layer
@@ -168,6 +176,51 @@ def _conductor_mesh(problem: PortImpedanceProblem) -> SheetMesh:
     return SheetMesh(shape, pitch, stackup, occupancy, vias=vias, grid=problem.grid, region=region)
 
 
+def _barrels(problem: PortImpedanceProblem) -> tuple[ViaBarrel, ...]:
+    """The barrels the vertical connections state, whose walls carry charge.
+
+    ``barrel`` is one on its cell.  ``resistance_barrel`` is one the front end
+    laid on several cells under one name: its axis is their mean, weighted by
+    the share of the wall each carries.
+    """
+    pitch = float(problem.pitch_mm)  # type: ignore[arg-type]
+    walls: dict[tuple, list[list[tuple[int, int, float]]]] = {}
+    for number, (name, (x, y), segment) in enumerate(problem.vertical_segments):
+        outer = segment.skin_outer_diameter_mm
+        if outer is None:
+            continue
+        single = segment.barrel_outer_diameter_mm is not None or not name
+        found = walls.setdefault((number if single else name, segment.upper_layer, segment.lower_layer, outer), [])
+        for cells in found:                                     # a name used again elsewhere is another barrel
+            if math.hypot(x - cells[0][0], y - cells[0][1]) * pitch <= outer + 1.5 * pitch:
+                cells.append((x, y, 1.0 / segment.resistance_ohm))
+                break
+        else:
+            found.append([(x, y, 1.0 / segment.resistance_ohm)])
+    barrels = []
+    for (_, upper, lower, outer), found in walls.items():
+        for cells in found:
+            total = math.fsum(share for _, _, share in cells)
+            cx, cy = (math.fsum(cell[k] * cell[2] for cell in cells) / total for k in (0, 1))
+            x, y, _ = min(cells, key=lambda cell: math.hypot(cell[0] - cx, cell[1] - cy))
+            barrels.append(ViaBarrel(y, x, lower, upper, 0.5e-3 * outer, (cx + 0.5) * pitch * 1e-3, (cy + 0.5) * pitch * 1e-3))
+    return tuple(barrels)
+
+
+def _through_other_copper(mesh: SheetMesh, barrels: tuple[ViaBarrel, ...]) -> int:
+    """How many barrels pass a foil whose cell there belongs to other copper: a hole around them finer than the cells."""
+    _, labels = conductor_labels(mesh)
+    names = [layer.name for layer in mesh.stackup.layers]
+    heights = [layer.z_m for layer in mesh.stackup.layers]
+    count = 0
+    for barrel in barrels:
+        low, high = sorted((names.index(barrel.lower_foil), names.index(barrel.upper_foil)), key=lambda k: heights[k])
+        own = labels[mesh.node_index[(low, barrel.row, barrel.col)]]
+        passed = (mesh.node_index.get((k, barrel.row, barrel.col)) for k in range(len(names)) if heights[low] < heights[k] < heights[high])
+        count += any(node is not None and labels[node] != own for node in passed)
+    return count
+
+
 def _name_conductors(problem: PortImpedanceProblem, mesh: SheetMesh) -> tuple[ConductorPads, ...]:
     index = {layer.name: k for k, layer in enumerate(problem.layers)}
     count, labels = conductor_labels(mesh)
@@ -273,6 +326,7 @@ def solve_port_capacitance_problem(
         "tolerance": float(settings.get("capacitance_tolerance", 1e-5)),
         "max_iterations": int(settings.get("capacitance_iterations", 500)),
         "refinement": refinement, "extrapolate": extrapolate,
+        "barrels": _barrels(problem) if mesh.grid.is_uniform else (),    # any other grid is refused below
     }
     pads, frequency = None, None
     if impedance is None:
@@ -291,6 +345,9 @@ def solve_port_capacitance_problem(
         "extrapolated": extrapolate,
         "iterations": matrix.iterations,
         "residual": matrix.residual,
+        "charged_barrels": len(options["barrels"]),
+        "barrels_through_other_copper": _through_other_copper(mesh, options["barrels"]),
+        "vertical_segments_without_barrel": sum(s.skin_outer_diameter_mm is None for _, _, s in problem.vertical_segments),
         "partly_covered_cells_taken_whole": problem.copper_faces is not None,
         "dielectric": {
             "relative_permittivity": dielectric.relative_permittivity,

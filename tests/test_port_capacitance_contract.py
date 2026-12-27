@@ -286,6 +286,58 @@ def test_vias_regions_and_an_explicit_slab() -> None:
     assert thicker.capacitance.c_f[3, 3] > stated.capacitance.c_f[3, 3]
 
 
+def _via(cells, **stated) -> list[dict]:
+    """A via of SW through a hole in GND to a pad below, its wall on ``cells``."""
+    return [{"name": "SW_v", "cell": {"x": x, "y": y}, **stated, "segments": [
+        {"upper_layer": "F.Cu", "lower_layer": "B.Cu", "resistance_ohm": 1e-3 * len(cells), "length_mm": 1.5}]} for x, y in cells]
+
+
+def _through_the_plane(vias: list[dict], hole: int = 3) -> dict:
+    layers = [{"name": name, "order": k, "center_z_mm": z, "thickness_mm": COPPER_MM, "resistivity_ohm_m": RHO}
+              for k, (name, z) in enumerate((("F.Cu", 1.5), ("In.Cu", 1.2), ("B.Cu", 0.0)))]
+    away = {(x, y) for x in range(12 - hole, 13 + hole) for y in range(3 - hole, 4 + hole)}
+    copper = {"F.Cu": _cells(range(2, 5)), "B.Cu": _cells(range(2, 5), range(11, 14)),
+              "In.Cu": [c for c in _cells(range(ROWS), range(COLUMNS)) if (c["x"], c["y"]) not in away]}
+    pads = [_pad("SW", "near", "F.Cu", range(2, 5), 2), _pad("SW", "far", "F.Cu", range(2, 5), 21),
+            _pad("GND", "near", "In.Cu", range(8, 12), 2), _pad("GND", "far", "In.Cu", range(8, 12), 21)]
+    return _problem(layers=layers, copper_by_layer=copper, pads=pads, vertical_connections=vias, frequencies_hz=[1e6, 30e6],
+                    ports=[{"pad": f"{net}.near", "reference": f"{net}.far"} for net in ("SW", "GND")])
+
+
+def test_a_stated_barrel_has_charge_on_its_wall() -> None:
+    section = {"outer_diameter_mm": 0.3, "drill_diameter_mm": 0.25}
+    bare = solve_port_capacitance_problem(_through_the_plane(_via([(12, 3)])))
+    whole = solve_port_capacitance_problem(_through_the_plane(_via([(12, 3)], barrel=section)))
+    between = lambda result: result.between_conductors().between("SW", "GND")  # noqa: E731
+    assert [result.metrics["charged_barrels"] for result in (bare, whole)] == [0, 1]
+    assert [result.metrics["vertical_segments_without_barrel"] for result in (bare, whole)] == [1, 0]
+    assert between(whole) > 1.05 * between(bare)
+    # laid on the cells its wall runs through, with a name in common, it is one barrel still
+    laid = solve_port_capacitance_problem(_through_the_plane(_via([(11, 3), (13, 3), (12, 2), (12, 4)], resistance_barrel=section)))
+    assert laid.metrics["charged_barrels"] == 1
+    assert between(laid) == pytest.approx(between(whole), rel=1e-4)
+    # a second hole under the same name, elsewhere, is another
+    apart = _via([(12, 3)], resistance_barrel=section) + _via([(18, 3)], resistance_barrel=section)
+    problem = _through_the_plane(apart)
+    problem["copper_by_layer"]["B.Cu"] += _cells(range(2, 5), range(17, 20))
+    both = solve_port_capacitance_problem(problem)
+    assert both.metrics["charged_barrels"] == 2 and both.metrics["barrels_through_other_copper"] == 1
+    assert whole.metrics["barrels_through_other_copper"] == 0
+
+
+def test_the_wall_s_charge_is_divided_between_the_pads_too() -> None:
+    problem = _through_the_plane(_via([(12, 3)], barrel={"outer_diameter_mm": 0.3, "drill_diameter_mm": 0.25}))
+    copper = solve_port_impedance_problem(problem, keep_solutions=True)
+    assert len(copper.meshes[-1].stackup) > 3
+    alone, result = solve_port_capacitance_problem(problem), solve_port_capacitance_problem(problem, impedance=copper)
+    assert result.metrics["charged_barrels"] == 1
+    assert _apart(result.capacitance.c_f, alone.capacitance.c_f) < 1e-5
+    assert _apart(result.capacitance.loss_f, alone.capacitance.loss_f) < 1e-3
+    matrix = result.between_pads()
+    np.testing.assert_allclose(matrix.c_f.sum(axis=1), 0.0, atol=1e-9 * np.abs(matrix.c_f).max())
+    assert np.linalg.eigvalsh(matrix.c_f).min() > -1e-9 * np.abs(matrix.c_f).max()
+
+
 def test_what_the_contract_refuses() -> None:
     def fails(match: str, problem: dict) -> None:
         with pytest.raises(ValueError, match=match):
