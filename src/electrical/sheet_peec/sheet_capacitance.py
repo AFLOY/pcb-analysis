@@ -48,6 +48,7 @@ import scipy.fft
 import scipy.sparse as sp
 import scipy.sparse.csgraph as csgraph
 
+from electrical import backend as _backend
 from electrical.threads import thread_budget
 
 from .sheet_inductance import VACUUM_PERMEABILITY
@@ -303,23 +304,39 @@ class SheetPotentialOperator:
         eps = dielectric.relative_permittivity
         self.tables: dict[tuple[int, int], np.ndarray] = {}
         self._loss_tables: dict[tuple[int, int], np.ndarray] = {}
-        known: dict[tuple, tuple[np.ndarray, np.ndarray | None]] = {}
+        kernels: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
+        kernel_of: dict[tuple[int, int], tuple] = {}
         for a, z_a in enumerate(self.sheet_z_m):
             for b in range(a, len(self.sheet_z_m)):
                 weights, heights = dielectric.images(z_a, self.sheet_z_m[b], permittivity=eps * (1.0 - 1j * _COMPLEX_STEP))
                 key = (tuple(np.round(weights.real, 15)), tuple(np.round(heights / self.pitch_m, 12)))
-                if key not in known:
-                    # the derivative's images decay a little slower than the potential's own; both are cut together
-                    if loss > 0.0:
-                        both = panel_potential(self.shape, self.pitch_m, heights, weights.real + 1j * weights.imag / _COMPLEX_STEP)
-                        known[key] = scale * both.real, scale * loss * both.imag
-                    else:
-                        known[key] = scale * panel_potential(self.shape, self.pitch_m, heights, weights.real), None
-                self.tables[(a, b)], lossy = known[key]
-                if lossy is not None:
-                    self._loss_tables[(a, b)] = lossy
-        self._spectra = self._transformed(self.tables)
-        self._loss_spectra = self._transformed(self._loss_tables)
+                kernels.setdefault(key, (weights, heights))
+                kernel_of[(a, b)] = key
+
+        def tabulated(key: tuple) -> tuple[np.ndarray, np.ndarray | None]:
+            weights, heights = kernels[key]
+            if not loss > 0.0:
+                return scale * panel_potential(self.shape, self.pitch_m, heights, weights.real), None
+            # the derivative's images decay a little slower than the potential's own; both are cut together
+            both = panel_potential(self.shape, self.pitch_m, heights, weights.real + 1j * weights.imag / _COMPLEX_STEP)
+            return scale * both.real, scale * loss * both.imag
+
+        with ThreadPoolExecutor(thread_budget()) as pool:
+            known = dict(zip(kernels, pool.map(tabulated, kernels)))
+        for pair, key in kernel_of.items():
+            self.tables[pair], lossy = known[key]
+            if lossy is not None:
+                self._loss_tables[pair] = lossy
+        self._core = _backend.core()
+        # The C++ core's spectra when it is built (the loss's on first use), else SciPy's
+        self._natives: dict[bool, Any] = {}
+        self._spectra: dict[tuple[int, int], np.ndarray] = {}
+        self._loss_spectra: dict[tuple[int, int], np.ndarray] = {}
+        if self._core is None:
+            self._spectra = self._transformed(self.tables)
+            self._loss_spectra = self._transformed(self._loss_tables)
+        else:
+            self._native(lossy=False)
 
     def __len__(self) -> int:
         return len(self.sheet_z_m)
@@ -339,17 +356,45 @@ class SheetPotentialOperator:
             out[key] = done[id(table)]
         return out
 
+    def _native(self, *, lossy: bool) -> Any:
+        """The inductance's convolution operator with these tables for both of its axes: it takes the charges in pairs."""
+        if lossy not in self._natives:
+            rows, cols = self.shape
+            tables = self._loss_tables if lossy else self.tables
+            wrapped = np.zeros((len(tables), 2 * rows, 2 * cols))        # in the pairs' order, the operator's own
+            for into, table in zip(wrapped, tables.values()):
+                into[:rows, :cols] = table
+                into[rows + 1 :, :cols] = table[:0:-1]
+                into[:, cols + 1 :] = into[:, cols - 1 : 0 : -1]
+            self._natives[lossy] = self._core.sheet.ConvolutionOperator(
+                len(self), rows, cols, 0, wrapped, wrapped, np.zeros((0, 2 * rows, 2 * cols)), thread_budget()
+            )
+        return self._natives[lossy]
+
     @property
     def kernel_bytes(self) -> int:
+        if self._core is not None:
+            return sum(int(native.spectrum_bytes) for native in self._natives.values())
         kept = {id(s): s.nbytes for spectra in (self._spectra, self._loss_spectra) for s in spectra.values()}
         return sum(kept.values())
 
-    def _convolve(self, charges: np.ndarray, spectra: dict[tuple[int, int], np.ndarray]) -> np.ndarray:
+    def _convolve(self, charges: np.ndarray, *, lossy: bool) -> np.ndarray:
         rows, cols = self.shape
         sheets = len(self)
-        charges = np.asarray(charges, dtype=np.float64)
+        charges = np.ascontiguousarray(charges, dtype=np.float64)
         if charges.shape[-3:] != (sheets, rows, cols):
             raise ValueError(f"charges must end in shape {(sheets, rows, cols)}, got {charges.shape}")
+        if self._core is not None:
+            sets = list(charges.reshape(-1, sheets, rows, cols))
+            odd = len(sets) % 2
+            sets += [np.zeros((sheets, rows, cols))] * odd
+            pairs = self._native(lossy=lossy).apply_many(sets[0::2], sets[1::2], None, thread_budget())
+            fields = [field for pair in pairs for field in pair[:2]]
+            out = np.empty_like(charges)
+            for into, field in zip(out.reshape(-1, sheets, rows, cols), fields):
+                into[...] = field
+            return out
+        spectra = self._loss_spectra if lossy else self._spectra
         transformed = scipy.fft.rfft2(charges, s=self.padded, workers=thread_budget())
         mixed = np.zeros_like(transformed)
 
@@ -371,12 +416,12 @@ class SheetPotentialOperator:
 
     def apply(self, charges: np.ndarray) -> np.ndarray:
         """The potential of every cell, in volts, for these charges."""
-        return self._convolve(charges, self._spectra)
+        return self._convolve(charges, lossy=False)
 
     def apply_loss(self, charges: np.ndarray) -> np.ndarray:
-        if not self._loss_spectra:
+        if not self._loss_tables:
             return np.zeros_like(np.asarray(charges, dtype=np.float64))
-        return self._convolve(charges, self._loss_spectra)
+        return self._convolve(charges, lossy=True)
 
     def near_factor(self, cells: np.ndarray, radius_cells: int = 1) -> sp.csr_matrix:
         """A sparse ``G`` with ``G^T G`` close to ``P^-1`` over ``cells`` (``(n, 3)`` of sheet, row, column).
