@@ -7,6 +7,8 @@ import math
 import numpy as np
 import pytest
 
+from electrical import backend
+from electrical.sheet_peec import sheet_capacitance
 from electrical.sheet_peec import SheetInductanceOperator, SheetLayer, SheetMesh, SheetStackup, ViaBranch
 from electrical.sheet_peec.sheet_capacitance import (
     VACUUM_PERMITTIVITY,
@@ -310,6 +312,68 @@ def test_a_via_makes_two_pieces_one_conductor_and_a_region_keeps_them_apart() ->
     region[1, :, 12:] = 2
     split = capacitance_matrix(SheetMesh(occupancy.shape[1:], PITCH, stackup, occupancy, region=region), slab)
     assert len(split.names) == 5
+
+
+def test_the_operator_and_its_reference_give_the_same_potentials() -> None:
+    shape, heights = (7, 5), [0.0, 0.2e-3, 0.235e-3]
+    slab = BoardDielectric(4.3, 0.02, 0.0, 0.2e-3)
+    native = SheetPotentialOperator(shape, PITCH, heights, slab)
+    with backend.use_reference():
+        reference = SheetPotentialOperator(shape, PITCH, heights, slab)
+    rng = np.random.default_rng(5)
+    for lead in ((), (1,), (3,), (2, 2)):                       # odd and even counts of sets: the core takes pairs
+        charge = rng.standard_normal((*lead, 3, *shape))
+        for ours, theirs in ((native.apply, reference.apply), (native.apply_loss, reference.apply_loss)):
+            field = ours(charge)
+            assert field.shape == charge.shape
+            np.testing.assert_allclose(field, theirs(charge), rtol=1e-10, atol=1e-12 * np.abs(field).max())
+
+
+def _scattered(mesh: SheetMesh, columns: int) -> np.ndarray:
+    return np.random.default_rng(7).random((mesh.node_count, columns))
+
+
+def test_dependent_distributions_do_not_break_the_block_down() -> None:
+    stackup, occupancy = _three_traces()
+    slab = BoardDielectric.between_outer_copper(stackup, 4.3, 0.02)
+    mesh = SheetMesh(occupancy.shape[1:], PITCH, stackup, occupancy)
+    a, b = _scattered(mesh, 2).T
+    # one twice, a sum of two others, one at zero, one far smaller than the rest
+    of = np.array([[1, 0], [1, 0], [0, 1], [1, 1], [0, 0], [0, 1e-9]], dtype=np.float64)
+    for extrapolate in (False, True):
+        pair = capacitance_matrix(mesh, slab, potentials=np.stack([a, b], axis=1), extrapolate=extrapolate, tolerance=1e-10)
+        all_six = capacitance_matrix(mesh, slab, potentials=np.stack([a, b], axis=1) @ of.T, extrapolate=extrapolate, tolerance=1e-10)
+        size = np.sqrt(np.diag(of @ pair.c_f @ of.T))
+        assert (np.abs(all_six.c_f - of @ pair.c_f @ of.T) <= 1e-8 * np.outer(size, size)).all()
+        assert all_six.residual < 1e-3
+
+
+def test_more_distributions_than_one_block_and_a_coarse_start_change_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    stackup, occupancy = _three_traces()
+    slab = BoardDielectric.between_outer_copper(stackup, 4.3, 0.02)
+    mesh = SheetMesh(occupancy.shape[1:], PITCH, stackup, occupancy)
+    potentials = _scattered(mesh, 7)
+    coarse, fine = (capacitance_matrix(mesh, slab, potentials=potentials, refinement=r, tolerance=1e-11) for r in (1, 2))
+    both = capacitance_matrix(mesh, slab, potentials=potentials, extrapolate=True, tolerance=1e-11)      # the finer from the coarser
+    np.testing.assert_allclose(both.c_f, 2.0 * fine.c_f - coarse.c_f, rtol=1e-9)
+    np.testing.assert_allclose(both.loss_f, 2.0 * fine.loss_f - coarse.loss_f, rtol=1e-4)
+    monkeypatch.setattr(sheet_capacitance, "_BLOCK_COLUMNS", 3)
+    np.testing.assert_allclose(capacitance_matrix(mesh, slab, potentials=potentials, tolerance=1e-11).c_f, coarse.c_f, rtol=1e-9)
+
+
+def test_the_solve_ends_within_its_tolerance_of_the_matrix() -> None:
+    stackup, occupancy = _three_traces()
+    slab = BoardDielectric.between_outer_copper(stackup, 4.3)
+    mesh = SheetMesh(occupancy.shape[1:], PITCH, stackup, occupancy)
+    for potentials in (None, _scattered(mesh, 5)):
+        converged = capacitance_matrix(mesh, slab, potentials=potentials, tolerance=1e-12)
+        size = np.sqrt(np.diag(converged.c_f))
+        steps = []
+        for tolerance in (1e-2, 1e-4, 1e-6, 1e-8):
+            result = capacitance_matrix(mesh, slab, potentials=potentials, tolerance=tolerance)
+            assert (np.abs(result.c_f - converged.c_f) <= tolerance * np.outer(size, size)).all()
+            steps.append(result.iterations)
+        assert steps == sorted(steps) and steps[-1] < 20
 
 
 def test_what_the_capacitance_refuses() -> None:

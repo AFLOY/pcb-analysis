@@ -63,6 +63,12 @@ def _problem(**changes) -> dict:
     return problem
 
 
+def _apart(matrix: np.ndarray, reference: np.ndarray) -> float:
+    """The largest difference of two symmetric matrices over the reference's ``sqrt(M_ii M_jj)``."""
+    size = np.sqrt(np.diag(reference))
+    return float((np.abs(matrix - reference) / np.outer(size, size)).max())
+
+
 def test_the_contract_gives_the_matrix_of_the_same_copper_built_by_hand() -> None:
     result = solve_port_capacitance_problem(_problem())
     assert [(c.name, c.reference) for c in result.conductors] == [
@@ -80,8 +86,9 @@ def test_the_contract_gives_the_matrix_of_the_same_copper_built_by_hand() -> Non
     np.testing.assert_allclose(result.capacitance.loss_f, direct.loss_f, rtol=1e-9)
     plain = solve_port_capacitance_problem(_problem(), {"capacitance_extrapolate": False})
     np.testing.assert_allclose(plain.capacitance.c_f, capacitance_matrix(mesh, slab, tolerance=1e-5).c_f, rtol=1e-9)
-    # the tolerance is the residual's; the matrix is second order in it
-    np.testing.assert_allclose(direct.c_f, capacitance_matrix(mesh, slab, extrapolate=True, tolerance=1e-10).c_f, rtol=1e-6)
+    # the tolerance is the matrix's, of sqrt(C_ii C_jj); the loss is first order in the charges
+    converged = capacitance_matrix(mesh, slab, extrapolate=True, tolerance=1e-10)
+    assert _apart(direct.c_f, converged.c_f) < 1e-5 and _apart(direct.loss_f, converged.loss_f) < 1e-3
     between = result.between_conductors()
     assert between.names == ("SW", "SENSE", "GND")
     np.testing.assert_allclose(between.c_f, direct.named(("SW", "floating", "SENSE", "GND")).floating(["floating"]).isolated().c_f, rtol=1e-9)
@@ -207,7 +214,7 @@ def test_divided_between_the_pads_it_follows_a_solve_with_the_charge_in_it() -> 
     lumped = solve_port_capacitance_problem(problem, settings)
     divided = solve_port_capacitance_problem(problem, settings, impedance=copper)
     assert divided.metrics["divided_between_pads_at_hz"] == f and lumped.pads is None
-    np.testing.assert_allclose(divided.capacitance.c_f, lumped.capacitance.c_f, rtol=1e-5)           # the conductors' matrix is one
+    assert _apart(divided.capacitance.c_f, lumped.capacitance.c_f) < 1e-5           # the conductors' matrix is one
     assert np.linalg.eigvalsh(divided.pads.c_f).min() > 0.0
     with pytest.raises(ValueError, match="not divided"):
         lumped.between_pads()
@@ -245,8 +252,8 @@ def test_the_division_on_the_mesh_the_impedance_is_usually_solved_on() -> None:
     result = solve_port_capacitance_problem(problem, impedance=copper)
     assert result.conductors == alone.conductors
     assert result.pads.names == ("SW.near", "GND.near", "SENSE.near", "SW.far", "GND.far", "floating:floating")
-    np.testing.assert_allclose(result.capacitance.c_f, alone.capacitance.c_f, rtol=1e-5)
-    np.testing.assert_allclose(result.capacitance.loss_f, alone.capacitance.loss_f, atol=1e-6 * alone.capacitance.loss_f.max())
+    assert _apart(result.capacitance.c_f, alone.capacitance.c_f) < 1e-5
+    assert _apart(result.capacitance.loss_f, alone.capacitance.loss_f) < 1e-3
     matrix = result.between_pads()
     np.testing.assert_allclose(matrix.c_f.sum(axis=1), 0.0, atol=1e-9 * np.abs(matrix.c_f).max())
     assert np.linalg.eigvalsh(matrix.c_f).min() > -1e-9 * np.abs(matrix.c_f).max()

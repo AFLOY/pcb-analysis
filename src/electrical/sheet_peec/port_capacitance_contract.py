@@ -254,8 +254,8 @@ def solve_port_capacitance_problem(
     stays independent of frequency.  That frequency should have the
     inductance above the resistance, a few megahertz for 35 um copper.
 
-    Settings: ``capacitance_tolerance`` (1e-5, the residual's; the matrix is
-    second order in it), ``capacitance_iterations``
+    Settings: ``capacitance_tolerance`` (1e-5, the part of ``sqrt(C_ii C_jj)``
+    an entry may still be off when the solve ends), ``capacitance_iterations``
     (500), ``capacitance_refinement`` (1, the charge cells along a mesh cell)
     and ``capacitance_extrapolate`` (true: the limit of that charge grid and
     one twice as fine).  Other keys are the impedance solve's and are not read.
